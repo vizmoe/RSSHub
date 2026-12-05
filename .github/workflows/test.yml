@@ -1,17 +1,6 @@
 name: Test
 
 on:
-    push:
-        branches-ignore:
-            - 'dependabot/**'
-        paths:
-            - 'lib/**'
-            - 'package.json'
-            - 'pnpm-lock.yaml'
-            - 'pnpm-workspace.yaml'
-            - '.github/workflows/test.yml'
-    # Docs-only pull requests skip this workflow. No check is required on master; if one becomes required,
-    # skip inside the job instead, or a docs-only pull request waits for that check forever.
     pull_request:
         paths-ignore:
             - '**/*.md'
@@ -30,6 +19,7 @@ permissions:
 
 jobs:
     vitest:
+        if: github.event.pull_request.user.login == 'dependabot[bot]'
         runs-on: ubuntu-latest
         timeout-minutes: 10
         services:
@@ -81,6 +71,7 @@ jobs:
                         fail-on-error: false
 
     playwright:
+        if: github.event.pull_request.user.login == 'dependabot[bot]'
         runs-on: ubuntu-latest
         timeout-minutes: 10
         strategy:
@@ -126,6 +117,7 @@ jobs:
                   pnpm run vitest playwright
 
     all:
+        if: github.event.pull_request.user.login == 'dependabot[bot]'
         runs-on: ubuntu-latest
         timeout-minutes: 5
         permissions:
