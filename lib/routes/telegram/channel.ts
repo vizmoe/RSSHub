@@ -165,6 +165,8 @@ In API mode, forwarded messages readable in the subscribed channel do not requir
 
 class MTProtoTimeoutError extends Error {}
 
+const escapeHtml = (value: string) => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+
 // The MTProto client retries its connection forever, so an unreachable Telegram never fails the request on its own
 async function fetchWithMTProto(ctx) {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -404,32 +406,54 @@ async function handler(ctx) {
                         return '';
                     }
                     const replyAuthorObj = replyObj.find('.tgme_widget_message_author_name');
-                    const replyAuthor = replyAuthorObj.length ? replyAuthorObj.text() : '';
+                    const replyAuthor = replyAuthorObj.length ? escapeHtml(replyAuthorObj.text().trim()) : '';
                     const viaBotObj = replyObj.find('.tgme_widget_message_via_bot');
-                    const viaBotText = viaBotObj.length ? ` via <b>${viaBotObj.text()}</b>` : '';
-                    const replyLinkHref = replyObj.attr('href');
-                    const replyLink = replyLinkHref!.length ? replyLinkHref! : '';
+                    const viaBotName = viaBotObj.length ? escapeHtml(viaBotObj.text().trim()) : '';
+                    const viaBotText = viaBotName ? ` via <b>${viaBotName}</b>` : '';
+                    const replyLinkHref = replyObj.attr('href') ?? '';
+                    const replyLink = replyLinkHref && !/\/\/(?:t|telegram)\.me\/\/\d+/.test(replyLinkHref) ? replyLinkHref : '';
                     const replyMetaTextObj = replyObj.find('.tgme_widget_message_metatext');
-                    const replyMetaText = replyMetaTextObj.length ? `<p><small>${replyMetaTextObj.html()}</small></p>` : '';
+                    const replyMetaHtml = replyMetaTextObj.html()?.trim() ?? '';
+                    let replyMetaText = replyMetaHtml ? `<p><small>${replyMetaHtml}</small></p>` : '';
                     const replyTextObj = replyObj.find('.tgme_widget_message_text');
-                    const replyText = replyTextObj.length ? `<p>${replyTextObj.html()}</p>` : '';
+                    const replyTextHtml = replyTextObj.html()?.trim() ?? '';
+                    let replyText = replyTextHtml ? `<p>${replyTextHtml}</p>` : '';
 
-                    extra = {
-                        links: [
-                            {
-                                type: 'reply',
-                                url: replyLink,
-                            },
-                        ],
-                    };
-                    return replyLink === ''
-                        ? `<div class="rsshub-quote"><blockquote>
-                                    <p><b>${replyAuthor}</b>${viaBotText}:</p>
-                                    ${replyMetaText}
-                                    ${replyText}
-                                </blockquote></div>`
-                        : `<div class="rsshub-quote"><blockquote>
-                                    <p><a href='${replyLink}'><b>${replyAuthor}</b>${viaBotText}:</a></p>
+                    if (!replyMetaText && !replyText && replyLink) {
+                        const targetMsgId = parseTelegramMessageId(replyLink);
+                        if (targetMsgId) {
+                            const targetPost = $('.tgme_widget_message').filter((_, elem) => $(elem).attr('data-post') === `${username}/${targetMsgId}`);
+                            const targetPollQuestion = targetPost.find('.tgme_widget_message_poll_question').first().text().trim();
+                            const targetDocTitle = targetPost.find('.tgme_widget_message_document_title').first().text().trim();
+                            if (targetPollQuestion) {
+                                replyText = `<p>[Poll] ${escapeHtml(targetPollQuestion)}</p>`;
+                            } else if (targetDocTitle) {
+                                replyMetaText = `<p><small>${escapeHtml(targetDocTitle)}</small></p>`;
+                            }
+                        }
+                    }
+
+                    if (replyLink) {
+                        extra = {
+                            links: [
+                                {
+                                    type: 'reply',
+                                    url: replyLink,
+                                },
+                            ],
+                        };
+                    }
+
+                    const hasAuthorHeader = Boolean(replyAuthor || viaBotText);
+                    const authorInner = `${replyAuthor ? `<b>${replyAuthor}</b>` : ''}${viaBotText}${replyMetaText || replyText ? ':' : ''}`;
+                    const authorHeader = hasAuthorHeader ? `<p>${replyLink ? `<a href='${replyLink}'>${authorInner}</a>` : authorInner}</p>` : '';
+
+                    if (!authorHeader && !replyMetaText && !replyText) {
+                        return '';
+                    }
+
+                    return `<div class="rsshub-quote"><blockquote>
+                                    ${authorHeader}
                                     ${replyMetaText}
                                     ${replyText}
                                 </blockquote></div>`;
