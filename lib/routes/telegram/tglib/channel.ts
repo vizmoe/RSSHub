@@ -3,7 +3,7 @@ import type { Context } from 'hono';
 import { Api } from 'teleproto';
 import { HTMLParser } from 'teleproto/extensions/html.js';
 import { returnBigInt } from 'teleproto/Helpers.js';
-import { getDisplayName } from 'teleproto/Utils.js';
+import { getDisplayName, getPeerId } from 'teleproto/Utils.js';
 
 import type { DataItem } from '@/types';
 import cache from '@/utils/cache';
@@ -141,6 +141,139 @@ function humanDuration(seconds: number) {
     return `0:${paddedSeconds}`; // Show only seconds
 }
 
+type TelegramEntityLike = Api.TypeChat | Api.TypeUser;
+
+type TelegramMessageLike = Pick<Api.Message, 'id' | 'date' | 'message' | 'text'> &
+    Partial<Pick<Api.Message, 'entities' | 'fwdFrom' | 'forward' | 'groupedId' | 'media' | 'peerId' | 'replyMarkup' | 'replyTo' | 'sender'>> & {
+        _entities?: Map<string, TelegramEntityLike>;
+    };
+
+type ReplyQuote = {
+    html: string;
+    link: string;
+};
+
+function escapeHtml(text: string) {
+    return HTMLParser.unparse(text, []);
+}
+
+function formatMessageHtml(text: string, entities?: Api.TypeMessageEntity[]) {
+    return HTMLParser.unparse(text, entities).replaceAll('\n', '<br/>');
+}
+
+function getEntityTitle(target?: TelegramEntityLike): string {
+    if (!target) {
+        return '';
+    }
+    const displayName = getDisplayName(target);
+    if (displayName) {
+        return displayName;
+    }
+    if ('title' in target && typeof target.title === 'string') {
+        return target.title;
+    }
+    return '';
+}
+
+function getEntityUsername(target?: TelegramEntityLike): string | undefined {
+    if (!target) {
+        return;
+    }
+    if ('username' in target && typeof target.username === 'string' && target.username) {
+        return target.username;
+    }
+    if (!('usernames' in target) || !Array.isArray(target.usernames)) {
+        return;
+    }
+    const active = target.usernames.find((entry) => entry.active && entry.username);
+    if (active) {
+        return active.username;
+    }
+    const fallback = target.usernames.find((entry) => entry.username);
+    return fallback?.username;
+}
+
+function safeGetPeerKey(targetPeer: Api.TypePeer): string | undefined {
+    try {
+        return getPeerId(targetPeer);
+    } catch {
+        return;
+    }
+}
+
+function summarizeReplyMedia(media?: Api.TypeMessageMedia): string {
+    if (!media) {
+        return '';
+    }
+    if (media instanceof Api.MessageMediaPoll) {
+        const label = media.poll.quiz ? 'Quiz' : 'Poll';
+        const question = formatMessageHtml(media.poll.question.text, media.poll.question.entities);
+        return question ? `[${label}] ${question}` : `[${label}]`;
+    }
+    if (media instanceof Api.MessageMediaPhoto) {
+        return '[Photo]';
+    }
+    if (media instanceof Api.MessageMediaWebPage) {
+        if (media.webpage instanceof Api.WebPage) {
+            const label = media.webpage.title || media.webpage.url;
+            return label ? escapeHtml(label) : '';
+        }
+        return '';
+    }
+    if (media instanceof Api.MessageMediaGeo || media instanceof Api.MessageMediaGeoLive) {
+        return '[Location]';
+    }
+    if (media instanceof Api.MessageMediaContact) {
+        const fullName = [media.firstName, media.lastName].filter(Boolean).join(' ');
+        return fullName ? `[Contact] ${escapeHtml(fullName)}` : '[Contact]';
+    }
+    if (media instanceof Api.MessageMediaStory) {
+        return '[Story]';
+    }
+    if (media instanceof Api.MessageMediaDice) {
+        return escapeHtml(media.emoticon);
+    }
+    const doc = getDocument(media);
+    if (doc) {
+        const stickerAttr = doc.attributes.find((attr) => attr instanceof Api.DocumentAttributeSticker);
+        if (stickerAttr) {
+            return stickerAttr.alt ? `[Sticker] ${escapeHtml(stickerAttr.alt)}` : '[Sticker]';
+        }
+        if (doc.attributes.some((attr) => attr instanceof Api.DocumentAttributeAnimated) || doc.mimeType === 'image/gif') {
+            return '[GIF]';
+        }
+        const videoAttr = doc.attributes.find((attr) => attr instanceof Api.DocumentAttributeVideo);
+        if (videoAttr || doc.mimeType.startsWith('video/')) {
+            return videoAttr?.roundMessage ? '[Video Message]' : '[Video]';
+        }
+        const audioAttr = doc.attributes.find((attr) => attr instanceof Api.DocumentAttributeAudio);
+        if (audioAttr || doc.mimeType.startsWith('audio/')) {
+            return audioAttr?.voice ? '[Voice]' : `[Music] ${escapeHtml(getAudioTitle(media))}`;
+        }
+        return `[Document] ${escapeHtml(getFilename(media))}`;
+    }
+    return '';
+}
+
+function renderReplyQuote(author: string, link: string, bodyHtml: string): ReplyQuote {
+    if (!author && !link && !bodyHtml) {
+        return { html: '', link: '' };
+    }
+    const escapedAuthor = author ? escapeHtml(author) : '';
+    const bodyParagraph = bodyHtml ? `<p>${bodyHtml}</p>` : '';
+    let headerParagraph = '';
+    if (escapedAuthor) {
+        const suffix = bodyParagraph ? ':' : '';
+        headerParagraph = link ? `<p><a href="${link}"><b>${escapedAuthor}</b>${suffix}</a></p>` : `<p><b>${escapedAuthor}</b>${suffix}</p>`;
+    } else if (link) {
+        headerParagraph = `<p><a href="${link}">${escapeHtml(link)}</a></p>`;
+    }
+    return {
+        html: `<div class="rsshub-quote"><blockquote>${headerParagraph}${bodyParagraph}</blockquote></div>`,
+        link,
+    };
+}
+
 export default async function handler(ctx: Context) {
     const client = await getClient();
     const username = ctx.req.param('username');
@@ -158,10 +291,161 @@ export default async function handler(ctx: Context) {
     const entity = await client.getEntity(peer);
 
     let attachments: string[] = [];
-    const messages = await client.getMessages(peer, { limit: 50 });
+    let groupReplyTo: Api.TypeMessageReplyHeader | undefined;
+    const messages = (await client.getMessages(peer, { limit: 50 })) as TelegramMessageLike[];
+
+    const messagesById = new Map<number, TelegramMessageLike>();
+    const groupedCaptionById = new Map<string, { message: string; entities?: Api.TypeMessageEntity[] }>();
+    const entitiesMap = new Map<string, TelegramEntityLike>();
+
+    const registerMessage = (msg?: TelegramMessageLike) => {
+        if (!msg || typeof msg.id !== 'number') {
+            return;
+        }
+        messagesById.set(msg.id, msg);
+        if (msg.groupedId && msg.message) {
+            groupedCaptionById.set(msg.groupedId.toString(), { message: msg.message, entities: msg.entities });
+        }
+        if (msg._entities) {
+            for (const [key, value] of msg._entities.entries()) {
+                entitiesMap.set(key, value);
+            }
+        }
+    };
+
+    for (const msg of messages) {
+        registerMessage(msg);
+    }
+
+    const missingSameChannelReplyIds = [
+        ...new Set(
+            messages
+                .map((msg) => msg.replyTo)
+                .filter((replyTo): replyTo is Api.MessageReplyHeader => Boolean(replyTo instanceof Api.MessageReplyHeader && !replyTo.replyToPeerId && !replyTo.replyFrom && !replyTo.quoteText && replyTo.replyToMsgId))
+                .map((replyTo) => replyTo.replyToMsgId!)
+                .filter((replyId) => !messagesById.has(replyId))
+        ),
+    ];
+
+    if (missingSameChannelReplyIds.length > 0) {
+        try {
+            const extraMessages = (await client.getMessages(peer, { ids: missingSameChannelReplyIds })) as TelegramMessageLike[];
+            for (const extraMsg of extraMessages) {
+                registerMessage(extraMsg);
+            }
+        } catch {
+            // Keep the feed readable if older reply targets cannot be fetched.
+        }
+    }
+
+    const resolvedPeers = new Map<string, TelegramEntityLike | undefined>();
+    const resolvePeerEntity = async (targetPeer?: Api.TypePeer): Promise<TelegramEntityLike | undefined> => {
+        if (!targetPeer) {
+            return;
+        }
+        const key = safeGetPeerKey(targetPeer);
+        if (key && entitiesMap.has(key)) {
+            return entitiesMap.get(key);
+        }
+        if (key && resolvedPeers.has(key)) {
+            return resolvedPeers.get(key);
+        }
+        try {
+            const resolved = (await client.getEntity(targetPeer)) as TelegramEntityLike;
+            if (key) {
+                resolvedPeers.set(key, resolved);
+            }
+            return resolved;
+        } catch {
+            if (key) {
+                resolvedPeers.set(key, undefined);
+            }
+            return;
+        }
+    };
+
+    const externalMessageHtmlCache = new Map<string, string>();
+    const resolveReplyQuote = async (replyTo?: Api.TypeMessageReplyHeader): Promise<ReplyQuote> => {
+        if (!replyTo) {
+            return { html: '', link: '' };
+        }
+        if (replyTo instanceof Api.MessageReplyStoryHeader) {
+            const storyPeer = await resolvePeerEntity(replyTo.peer);
+            const storyAuthor = getEntityTitle(storyPeer);
+            const storyUsername = getEntityUsername(storyPeer);
+            const storyLink = storyUsername ? `https://t.me/${storyUsername.replace(/^@/, '')}/s/${replyTo.storyId}` : '';
+            return renderReplyQuote(storyAuthor, storyLink, '[Story]');
+        }
+        if (!(replyTo instanceof Api.MessageReplyHeader)) {
+            return { html: '', link: '' };
+        }
+
+        const isExternal = Boolean(replyTo.replyToPeerId || replyTo.replyFrom);
+        if (isExternal) {
+            const fwdHeader = replyTo.replyFrom instanceof Api.MessageFwdHeader ? replyTo.replyFrom : undefined;
+            const externalPeer = replyTo.replyToPeerId ?? fwdHeader?.fromId;
+            const externalEntity = await resolvePeerEntity(externalPeer);
+            const replyAuthor = getEntityTitle(externalEntity) || fwdHeader?.fromName || '';
+            const externalUsername = getEntityUsername(externalEntity);
+            const externalMsgId = replyTo.replyToMsgId ?? fwdHeader?.channelPost;
+            const replyLink = externalUsername && externalMsgId ? getTelegramMessageLink(externalUsername, externalMsgId) : '';
+
+            let bodyHtml = replyTo.quoteText ? formatMessageHtml(replyTo.quoteText, replyTo.quoteEntities) : '';
+            if (!bodyHtml && externalEntity && !(externalEntity instanceof Api.ChannelForbidden || externalEntity instanceof Api.ChatForbidden) && externalMsgId) {
+                const cacheKey = `${safeGetPeerKey(externalPeer!) ?? externalUsername ?? 'peer'}:${externalMsgId}`;
+                if (!externalMessageHtmlCache.has(cacheKey)) {
+                    const cachedHtml = (await cache.tryGet(`telegram:replyHtml:${cacheKey}`, async () => {
+                        try {
+                            const fetched = (await client.getMessages(externalEntity as Parameters<typeof client.getMessages>[0], { ids: [externalMsgId] })) as TelegramMessageLike[];
+                            const extMsg = fetched?.[0];
+                            if (extMsg?.message) {
+                                return formatMessageHtml(extMsg.message, extMsg.entities);
+                            }
+                            if (extMsg?.media) {
+                                return summarizeReplyMedia(extMsg.media);
+                            }
+                        } catch {
+                            // Ignore inaccessible external messages and fall back to replyMedia.
+                        }
+                        return '';
+                    })) as string;
+                    externalMessageHtmlCache.set(cacheKey, cachedHtml);
+                }
+                bodyHtml = externalMessageHtmlCache.get(cacheKey) ?? '';
+            }
+            if (!bodyHtml && replyTo.replyMedia) {
+                bodyHtml = summarizeReplyMedia(replyTo.replyMedia);
+            }
+            return renderReplyQuote(replyAuthor, replyLink, bodyHtml);
+        }
+
+        const replyMsgId = replyTo.replyToMsgId;
+        const targetMsg = replyMsgId ? messagesById.get(replyMsgId) : undefined;
+        const replyAuthor = getEntityTitle(targetMsg?.sender ?? entity);
+        const replyLink = replyMsgId ? getTelegramMessageLink(username!, replyMsgId) : '';
+
+        let bodyHtml = '';
+        if (replyTo.quoteText) {
+            bodyHtml = formatMessageHtml(replyTo.quoteText, replyTo.quoteEntities);
+        } else if (targetMsg?.message) {
+            bodyHtml = formatMessageHtml(targetMsg.message, targetMsg.entities);
+        } else if (targetMsg?.groupedId) {
+            const groupedCaption = groupedCaptionById.get(targetMsg.groupedId.toString());
+            if (groupedCaption) {
+                bodyHtml = formatMessageHtml(groupedCaption.message, groupedCaption.entities);
+            }
+        }
+        if (!bodyHtml) {
+            bodyHtml = summarizeReplyMedia(targetMsg?.media ?? replyTo.replyMedia);
+        }
+        return renderReplyQuote(replyAuthor, replyLink, bodyHtml);
+    };
 
     const item: DataItem[] = [];
     for (const [index, message] of messages.entries()) {
+        if (message.replyTo) {
+            groupReplyTo = message.replyTo;
+        }
         const parts: string[] = [];
         const media = await unwrapMedia(message.media, message.peerId);
         if (message.media instanceof Api.MessageMediaStory && media) {
@@ -197,11 +481,15 @@ export default async function handler(ctx: Context) {
                 attachments.unshift(`<p>Forwarded From: ${fwdFromName}</p>`);
             }
         }
-        let description = attachments.join('<br/>\n');
+        const activeReplyTo = message.replyTo ?? groupReplyTo;
+        groupReplyTo = undefined;
+        const replyQuote = await resolveReplyQuote(activeReplyTo);
+
+        let description = replyQuote.html + attachments.join('<br/>\n');
         attachments = []; // emitting these, buffer other ones
 
         if (message.message) {
-            description += `<p>${HTMLParser.unparse(message.message, message.entities).replaceAll('\n', '<br/>')}</p>`;
+            description += `<p>${formatMessageHtml(message.message, message.entities)}</p>`;
         }
 
         const pubDate = message.date === undefined ? undefined : parseDate(message.date * 1000);
@@ -214,6 +502,16 @@ export default async function handler(ctx: Context) {
             link,
             guid: link,
             author: getDisplayName(message.sender ?? entity),
+            ...(replyQuote.link && {
+                _extra: {
+                    links: [
+                        {
+                            type: 'reply',
+                            url: replyQuote.link,
+                        },
+                    ],
+                },
+            }),
         });
     }
 

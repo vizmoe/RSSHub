@@ -4,15 +4,24 @@ import { ChannelPrivateError } from 'teleproto/errors/index.js';
 import { returnBigInt } from 'teleproto/Helpers.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { route as channelRoute } from '@/routes/telegram/channel';
 import handler from '@/routes/telegram/tglib/channel';
 import { getClient } from '@/routes/telegram/tglib/client';
+import ofetch from '@/utils/ofetch';
 import { getTelegramMessageLink, parseTelegramMessageId } from '@/utils/telegram-message';
 
 vi.mock(import('@/routes/telegram/tglib/client'), async (importOriginal) => ({
     ...(await importOriginal()),
     getClient: vi.fn(),
 }));
-vi.mock('@/utils/cache', () => ({ default: { get: vi.fn(), set: vi.fn() } }));
+vi.mock('@/utils/cache', () => ({
+    default: {
+        get: vi.fn(),
+        set: vi.fn(),
+        tryGet: vi.fn(<T>(_key: string, fn: () => T) => fn()),
+    },
+}));
+vi.mock('@/utils/ofetch', () => ({ default: vi.fn() }));
 
 describe('telegram message link', () => {
     it('builds a canonical message URL', () => {
@@ -59,6 +68,7 @@ describe('telegram message link', () => {
 });
 
 const privateError = () => new ChannelPrivateError({ request: new Api.channels.GetChannels({ id: [] }) });
+const photoMedia = (id: number) => new Api.MessageMediaPhoto({ photo: new Api.PhotoEmpty({ id: returnBigInt(id) }) });
 
 describe('Telegram API channel forwards', () => {
     const peer = new Api.InputPeerChannel({ channelId: returnBigInt(1), accessHash: returnBigInt(2) });
@@ -149,5 +159,417 @@ describe('Telegram API channel forwards', () => {
         client.getMessages.mockRejectedValueOnce(error);
 
         await expect(handler(ctx)).rejects.toBe(error);
+    });
+});
+
+describe('Telegram API channel replies and quotes', () => {
+    const peer = new Api.InputPeerChannel({ channelId: returnBigInt(1_188_515_781), accessHash: returnBigInt(2) });
+    const entity = new Api.Channel({ id: returnBigInt(1_188_515_781), title: 'Reorx’s Forge', username: 'reorx_share', photo: new Api.ChatPhotoEmpty(), date: 1_700_000_000 });
+    const client = {
+        getInputEntity: vi.fn(),
+        getEntity: vi.fn(),
+        getMessages: vi.fn(),
+        invoke: vi.fn(),
+    };
+    const ctx = {
+        req: {
+            param: (name: string) => (name === 'username' ? 'reorx_share' : undefined),
+            url: 'https://feeds.example/telegram/channel/reorx_share',
+            header: vi.fn(),
+        },
+    } as unknown as Context;
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        vi.mocked(getClient).mockResolvedValue(client as unknown as Awaited<ReturnType<typeof getClient>>);
+        client.getInputEntity.mockResolvedValue(peer);
+        client.getEntity.mockImplementation((input) => {
+            if (input instanceof Api.InputPeerChannel) {
+                return Promise.resolve(entity);
+            }
+            return Promise.reject(privateError());
+        });
+        client.invoke.mockResolvedValue({ updates: [] });
+    });
+
+    it('renders cross-channel quote replies with source author, public link, and formatted quote text', async () => {
+        const quotedPeer = new Api.PeerChannel({ channelId: returnBigInt(1_491_346_846) });
+        const quotedChannel = new Api.Channel({
+            id: returnBigInt(1_491_346_846),
+            title: '追尾游戏热点',
+            username: 'Vwyxrd',
+            photo: new Api.ChatPhotoEmpty(),
+            date: 1_700_000_000,
+        });
+        const entities = new Map<string, Api.TypeChat>([['-1001491346846', quotedChannel]]);
+
+        client.getMessages.mockResolvedValue([
+            {
+                id: 7299,
+                text: '为什么不是《沉星之序》啊',
+                message: '为什么不是《沉星之序》啊',
+                date: 1_796_967_155,
+                _entities: entities,
+                replyTo: new Api.MessageReplyHeader({
+                    quote: true,
+                    replyToMsgId: 11081,
+                    replyToPeerId: quotedPeer,
+                    replyFrom: new Api.MessageFwdHeader({
+                        fromId: quotedPeer,
+                        date: 1_796_947_458,
+                        channelPost: 11081,
+                        postAuthor: 'Liao wh',
+                    }),
+                    quoteText: '最佳独立游戏：《挖掘者米娜》',
+                    quoteEntities: [new Api.MessageEntityBold({ offset: 0, length: 6 })],
+                }),
+            },
+        ]);
+
+        const feed = await handler(ctx);
+
+        expect(feed.item).toHaveLength(1);
+        expect(feed.item[0].description).toContain('<div class="rsshub-quote"><blockquote>');
+        expect(feed.item[0].description).toContain('<a href="https://t.me/Vwyxrd/11081"><b>追尾游戏热点</b>:</a>');
+        expect(feed.item[0].description).toContain('<strong>最佳独立游戏</strong>：《挖掘者米娜》');
+        expect(feed.item[0].description).toContain('<p>为什么不是《沉星之序》啊</p>');
+        expect(feed.item[0]._extra).toEqual({
+            links: [
+                {
+                    type: 'reply',
+                    url: 'https://t.me/Vwyxrd/11081',
+                },
+            ],
+        });
+        expect(client.getEntity).toHaveBeenCalledTimes(1);
+    });
+
+    it('renders private or inaccessible cross-channel quotes without failing or emitting broken links', async () => {
+        const privatePeer = new Api.PeerChannel({ channelId: returnBigInt(9_999_999) });
+        const unknownPrivatePeer = new Api.PeerChannel({ channelId: returnBigInt(8_888_888) });
+        const forbiddenChannel = new Api.ChannelForbidden({
+            id: returnBigInt(9_999_999),
+            accessHash: returnBigInt(5),
+            title: 'Private Channel',
+        });
+
+        client.getMessages.mockResolvedValue([
+            {
+                id: 7305,
+                text: 'Comment on forbidden channel',
+                message: 'Comment on forbidden channel',
+                date: 1_796_967_200,
+                _entities: new Map<string, Api.TypeChat>([['-1009999999', forbiddenChannel]]),
+                replyTo: new Api.MessageReplyHeader({
+                    quote: true,
+                    replyToMsgId: 42,
+                    replyToPeerId: privatePeer,
+                    quoteText: 'Quoted from forbidden channel',
+                }),
+            },
+            {
+                id: 7304,
+                text: 'Comment on unknown private peer',
+                message: 'Comment on unknown private peer',
+                date: 1_796_967_190,
+                replyTo: new Api.MessageReplyHeader({
+                    quote: true,
+                    replyToMsgId: 7,
+                    replyToPeerId: unknownPrivatePeer,
+                    replyFrom: new Api.MessageFwdHeader({
+                        fromName: 'Hidden Author',
+                        date: 1_796_940_000,
+                    }),
+                    quoteText: 'Quoted from hidden author',
+                }),
+            },
+        ]);
+
+        const feed = await handler(ctx);
+
+        expect(feed.item).toHaveLength(2);
+        expect(feed.item[0].description).toContain('<b>Private Channel</b>:');
+        expect(feed.item[0].description).toContain('Quoted from forbidden channel');
+        expect(feed.item[0].description).not.toContain('t.me//');
+        expect(feed.item[0]._extra).toBeUndefined();
+
+        expect(feed.item[1].description).toContain('<b>Hidden Author</b>:');
+        expect(feed.item[1].description).toContain('Quoted from hidden author');
+        expect(feed.item[1]._extra).toBeUndefined();
+    });
+
+    it('renders same-channel replies for in-batch messages, polls, albums, and older out-of-batch messages', async () => {
+        const pollMedia = new Api.MessageMediaPoll({
+            poll: new Api.Poll({
+                id: returnBigInt(55),
+                question: new Api.TextWithEntities({ text: '大家有去使用每月赠送的 API 额度吗？', entities: [] }),
+                answers: [],
+                hash: returnBigInt(0),
+            }),
+            results: new Api.PollResults({}),
+        });
+
+        const albumGroupId = returnBigInt(9001);
+        client.getMessages
+            .mockResolvedValueOnce([
+                {
+                    id: 7298,
+                    text: '',
+                    message: '',
+                    date: 1_796_960_101,
+                    groupedId: albumGroupId,
+                    media: photoMedia(7298),
+                },
+                {
+                    id: 7297,
+                    text: 'https://www.bilibili.com/video/BV1jjC7zqEcL/',
+                    message: 'https://www.bilibili.com/video/BV1jjC7zqEcL/',
+                    date: 1_796_960_100,
+                    groupedId: albumGroupId,
+                    media: photoMedia(7297),
+                    replyTo: new Api.MessageReplyHeader({
+                        replyToMsgId: 7290,
+                    }),
+                },
+                {
+                    id: 7290,
+                    text: '听一曲《鸟之诗》悼念麻枝准，唉',
+                    message: '听一曲《鸟之诗》悼念麻枝准，唉',
+                    date: 1_796_950_000,
+                },
+                {
+                    id: 7286,
+                    text: '开始使用 pi 了',
+                    message: '开始使用 pi 了',
+                    date: 1_796_940_000,
+                    replyTo: new Api.MessageReplyHeader({
+                        replyToMsgId: 7285,
+                    }),
+                },
+                {
+                    id: 7285,
+                    text: '',
+                    message: '',
+                    date: 1_796_939_000,
+                    media: pollMedia,
+                },
+                {
+                    id: 7263,
+                    text: '鉴于很满意，我又买了一个',
+                    message: '鉴于很满意，我又买了一个',
+                    date: 1_796_900_000,
+                    replyTo: new Api.MessageReplyHeader({
+                        replyToMsgId: 7247,
+                    }),
+                },
+            ])
+            .mockResolvedValueOnce([
+                {
+                    id: 7247,
+                    text: 'Google One 有正经的黑五促销，亲测有效',
+                    message: 'Google One 有正经的黑五促销，亲测有效',
+                    date: 1_796_800_000,
+                },
+            ]);
+
+        const feed = await handler(ctx);
+
+        expect(client.getMessages).toHaveBeenCalledTimes(2);
+        expect(client.getMessages).toHaveBeenNthCalledWith(2, client.getMessages.mock.calls[0][0], { ids: [7247] });
+        expect(feed.item).toHaveLength(5);
+
+        // Album item 7297+7298 replying to in-batch 7290
+        expect(feed.item[0].link).toBe('https://t.me/reorx_share/7297');
+        expect(feed.item[0].description).toContain('<a href="https://t.me/reorx_share/7290"><b>Reorx’s Forge</b>:</a>');
+        expect(feed.item[0].description).toContain('听一曲《鸟之诗》悼念麻枝准，唉');
+
+        // 7290 itself has no quote block (album reply did not leak)
+        expect(feed.item[1].link).toBe('https://t.me/reorx_share/7290');
+        expect(feed.item[1].description).not.toContain('rsshub-quote');
+
+        // 7286 replying to in-batch poll 7285
+        expect(feed.item[2].link).toBe('https://t.me/reorx_share/7286');
+        expect(feed.item[2].description).toContain('<a href="https://t.me/reorx_share/7285"><b>Reorx’s Forge</b>:</a>');
+        expect(feed.item[2].description).toContain('大家有去使用每月赠送的 API 额度吗？');
+
+        // 7263 replying to out-of-batch 7247
+        expect(feed.item[4].link).toBe('https://t.me/reorx_share/7263');
+        expect(feed.item[4].description).toContain('<a href="https://t.me/reorx_share/7247"><b>Reorx’s Forge</b>:</a>');
+        expect(feed.item[4].description).toContain('Google One 有正经的黑五促销，亲测有效');
+    });
+
+    it('renders story replies, external non-quote replies, and replies to sibling-captioned albums', async () => {
+        const externalPeer = new Api.PeerChannel({ channelId: returnBigInt(2_222_222) });
+        const externalChannel = new Api.Channel({
+            id: returnBigInt(2_222_222),
+            title: 'External News',
+            usernames: [new Api.Username({ username: 'ext_news', active: true })],
+            photo: new Api.ChatPhotoEmpty(),
+            date: 1_700_000_000,
+        });
+        const entities = new Map<string, Api.TypeChat>([['-1002222222', externalChannel]]);
+        const externalReplyPhoto = photoMedia(501);
+        const siblingAlbumGroupId = returnBigInt(4444);
+
+        client.getMessages
+            .mockResolvedValueOnce([
+                {
+                    id: 7403,
+                    text: 'Replying to story',
+                    message: 'Replying to story',
+                    date: 1_797_000_003,
+                    _entities: entities,
+                    replyTo: new Api.MessageReplyStoryHeader({
+                        peer: externalPeer,
+                        storyId: 99,
+                    }),
+                },
+                {
+                    id: 7402,
+                    text: 'Replying to full external post',
+                    message: 'Replying to full external post',
+                    date: 1_797_000_002,
+                    _entities: entities,
+                    replyTo: new Api.MessageReplyHeader({
+                        replyToMsgId: 501,
+                        replyToPeerId: externalPeer,
+                        replyMedia: externalReplyPhoto,
+                    }),
+                },
+                {
+                    id: 7401,
+                    text: 'Replying to album image without direct caption',
+                    message: 'Replying to album image without direct caption',
+                    date: 1_797_000_001,
+                    replyTo: new Api.MessageReplyHeader({
+                        replyToMsgId: 7399,
+                    }),
+                },
+                {
+                    id: 7399,
+                    text: '',
+                    message: '',
+                    date: 1_796_999_999,
+                    groupedId: siblingAlbumGroupId,
+                    media: photoMedia(7399),
+                },
+                {
+                    id: 7398,
+                    text: 'Album sibling caption',
+                    message: 'Album sibling caption',
+                    date: 1_796_999_998,
+                    groupedId: siblingAlbumGroupId,
+                    media: photoMedia(7398),
+                },
+            ])
+            .mockRejectedValueOnce(privateError());
+
+        const feed = await handler(ctx);
+
+        expect(feed.item).toHaveLength(4);
+        // Story reply
+        expect(feed.item[0].description).toContain('<a href="https://t.me/ext_news/s/99"><b>External News</b>:</a>');
+        expect(feed.item[0].description).toContain('<p>[Story]</p>');
+
+        // External non-quote reply falls back to replyMedia summary when external getMessages fails
+        expect(feed.item[1].description).toContain('<a href="https://t.me/ext_news/501"><b>External News</b>:</a>');
+        expect(feed.item[1].description).toContain('<p>[Photo]</p>');
+
+        // Reply to album item 7399 resolves sibling 7398's caption
+        expect(feed.item[2].description).toContain('<a href="https://t.me/reorx_share/7399"><b>Reorx’s Forge</b>:</a>');
+        expect(feed.item[2].description).toContain('<p>Album sibling caption</p>');
+    });
+});
+
+describe('Telegram web preview channel replies and quotes', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+    });
+
+    it('sanitizes malformed cross-channel quote links and resolves same-page poll replies', async () => {
+        vi.mocked(ofetch).mockResolvedValue(`
+            <div class="tgme_channel_info_header_title">Reorx’s Forge</div>
+            <div class="tgme_channel_info_description">Channel description</div>
+            <section class="tgme_channel_history">
+                <div class="tgme_widget_message_wrap">
+                    <div class="tgme_widget_message" data-post="reorx_share/7285">
+                        <div class="tgme_widget_message_bubble">
+                            <div class="tgme_widget_message_poll">
+                                <div class="tgme_widget_message_poll_question">大家有去使用每月赠送的 API 额度吗？</div>
+                                <div class="tgme_widget_message_poll_type">Anonymous Poll</div>
+                                <div class="tgme_widget_message_poll_option">
+                                    <div class="tgme_widget_message_poll_option_percent">50%</div>
+                                    <div class="tgme_widget_message_poll_option_text">有</div>
+                                </div>
+                            </div>
+                            <a class="tgme_widget_message_date" href="https://t.me/reorx_share/7285">
+                                <time datetime="2026-12-05T03:23:08+00:00">03:23</time>
+                            </a>
+                        </div>
+                    </div>
+                </div>
+                <div class="tgme_widget_message_wrap">
+                    <div class="tgme_widget_message" data-post="reorx_share/7286">
+                        <div class="tgme_widget_message_bubble">
+                            <a class="tgme_widget_message_reply" href="https://t.me/reorx_share/7285">
+                                <div class="tgme_widget_message_author">
+                                    <span class="tgme_widget_message_author_name">Reorx’s Forge</span>
+                                </div>
+                                <div class="tgme_widget_message_text js-message_reply_text"></div>
+                            </a>
+                            <div class="tgme_widget_message_text js-message_text">开始使用 pi 了</div>
+                            <a class="tgme_widget_message_date" href="https://t.me/reorx_share/7286">
+                                <time datetime="2026-12-05T04:00:00+00:00">04:00</time>
+                            </a>
+                        </div>
+                    </div>
+                </div>
+                <div class="tgme_widget_message_wrap">
+                    <div class="tgme_widget_message" data-post="reorx_share/7299">
+                        <div class="tgme_widget_message_bubble">
+                            <a class="tgme_widget_message_reply tgme_widget_message_reply_quote" href="https://t.me//11081">
+                                <div class="tgme_widget_message_author">
+                                    <span class="tgme_widget_message_author_name"></span>
+                                </div>
+                                <div class="tgme_widget_message_text js-message_reply_text">最佳独立游戏：《挖掘者米娜》</div>
+                            </a>
+                            <div class="tgme_widget_message_text js-message_text">为什么不是《沉星之序》啊</div>
+                            <a class="tgme_widget_message_date" href="https://t.me/reorx_share/7299">
+                                <time datetime="2026-12-11T05:32:35+00:00">05:32</time>
+                            </a>
+                        </div>
+                    </div>
+                </div>
+            </section>
+        `);
+
+        const webCtx = {
+            req: {
+                param: (name: string) => {
+                    if (name === 'username') {
+                        return 'reorx_share';
+                    }
+                    if (name === 'routeParams') {
+                        return 'showReplyTo=1';
+                    }
+                    return;
+                },
+            },
+        } as unknown as Context;
+
+        const feed = await (channelRoute.handler as (ctx: Context) => Promise<any>)(webCtx);
+
+        expect(feed.item).toHaveLength(3);
+        // Item 0 is 7299 (reversed chronological order)
+        expect(feed.item[0].link).toBe('https://t.me/reorx_share/7299');
+        expect(feed.item[0].description).toContain('最佳独立游戏：《挖掘者米娜》');
+        expect(feed.item[0].description).not.toContain('https://t.me//11081');
+        expect(feed.item[0].description).not.toContain('<b></b>:');
+        expect(feed.item[0]._extra).toBeUndefined();
+
+        // Item 1 is 7286 replying to poll 7285
+        expect(feed.item[1].link).toBe('https://t.me/reorx_share/7286');
+        expect(feed.item[1].description).toContain('大家有去使用每月赠送的 API 额度吗？');
+        expect(feed.item[1].description).not.toContain('<p></p>');
     });
 });
