@@ -38,22 +38,23 @@ describe('api/radar/rules/substack', () => {
 
         const substackRules = await response.json();
         const rootRules = substackRules['.'];
+        expect(rootRules).toHaveLength(2);
         expect(rootRules).toEqual(
             expect.arrayContaining([
                 expect.objectContaining({
-                    source: ['/:user', '/:user/posts'],
+                    source: ['/:user/posts'],
                     target: '/substack/subscribe/:user',
                 }),
                 expect.objectContaining({
                     source: ['/:user', '/:user/notes', '/:user/note/:noteId'],
-                    target: '/substack/notes/:user',
+                    target: '/substack/user/:user',
                 }),
             ])
         );
 
-        expect(matchRadar(new URL('https://substack.com/@1234475826'), rootRules).map((m) => m.path)).toEqual(expect.arrayContaining(['/substack/subscribe/@1234475826', '/substack/notes/@1234475826']));
+        expect(matchRadar(new URL('https://substack.com/@1234475826'), rootRules).map((m) => m.path)).toEqual(['/substack/user/@1234475826']);
         expect(matchRadar(new URL('https://substack.com/@1234475826/posts'), rootRules).map((m) => m.path)).toEqual(['/substack/subscribe/@1234475826']);
-        expect(matchRadar(new URL('https://substack.com/@1234475826/notes'), rootRules).map((m) => m.path)).toEqual(['/substack/notes/@1234475826']);
-        expect(matchRadar(new URL('https://substack.com/@1234475826/note/c-204619822'), rootRules).map((m) => m.path)).toEqual(['/substack/notes/@1234475826']);
+        expect(matchRadar(new URL('https://substack.com/@1234475826/notes'), rootRules).map((m) => m.path)).toEqual(['/substack/user/@1234475826']);
+        expect(matchRadar(new URL('https://substack.com/@1234475826/note/c-204619822'), rootRules).map((m) => m.path)).toEqual(['/substack/user/@1234475826']);
     });
 });
