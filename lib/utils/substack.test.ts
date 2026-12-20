@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest';
 
-import { buildSubstackNoteItem, buildSubstackPostItem, getSubstackPostSlug, renderSubstackNote } from './substack';
+import {
+    buildSubstackHeaders,
+    buildSubstackNoteItem,
+    buildSubstackPostItem,
+    extractSubstackArchivePosts,
+    getSubstackPostSlug,
+    parseSubstackTarget,
+    renderSubstackNote,
+    resolveSubstackAuthorFromPublicProfile,
+    resolveSubstackPrimarySubdomain,
+} from './substack';
 
 describe('Substack utilities', () => {
     it('extracts a post slug from a canonical URL', () => {
@@ -131,5 +141,140 @@ describe('Substack utilities', () => {
         const item = buildSubstackNoteItem(note, { name: 'Writer', handle: 'writer' });
         expect(item.title).toBe('Note by Writer');
         expect(item.description).toBe('<p><img src="https://example.com/chart.heic"></p>');
+    });
+
+    it('parses publication subdomains and @handle targets while rejecting invalid input', () => {
+        expect(parseSubstackTarget('mangoread')).toEqual({ type: 'subdomain', subdomain: 'mangoread' });
+        expect(parseSubstackTarget('BenJaminUsagi267')).toEqual({ type: 'subdomain', subdomain: 'benjaminusagi267' });
+        expect(parseSubstackTarget('@1234475826')).toEqual({ type: 'handle', handle: '1234475826' });
+        expect(parseSubstackTarget('@CaseYNewton')).toEqual({ type: 'handle', handle: 'caseynewton' });
+        expect(parseSubstackTarget('@writer_name-1')).toEqual({ type: 'handle', handle: 'writer_name-1' });
+        expect(parseSubstackTarget('@a')).toEqual({ type: 'handle', handle: 'a' });
+
+        expect(parseSubstackTarget('@')).toBeUndefined();
+        expect(parseSubstackTarget('@../evil')).toBeUndefined();
+        expect(parseSubstackTarget('@foo/bar')).toBeUndefined();
+        expect(parseSubstackTarget('@foo..bar')).toBeUndefined();
+        expect(parseSubstackTarget('@.foo')).toBeUndefined();
+        expect(parseSubstackTarget('bad host')).toBeUndefined();
+    });
+
+    it('attaches Substack auth cookie headers only when configured', () => {
+        expect(buildSubstackHeaders('https://substack.com/', 'RSSHub/1.0', 'substack.sid=secret')).toEqual({
+            Referer: 'https://substack.com/',
+            'User-Agent': 'RSSHub/1.0',
+            Cookie: 'substack.sid=secret',
+        });
+
+        expect(buildSubstackHeaders('https://example.substack.com', 'RSSHub/1.0')).toEqual({
+            Referer: 'https://example.substack.com',
+            'User-Agent': 'RSSHub/1.0',
+        });
+    });
+
+    it('extracts archive posts from both cursor-paginated objects and legacy arrays', () => {
+        expect(extractSubstackArchivePosts({ posts: [{ publication_id: 7_865_551 }], nextCursor: 'abc' })).toEqual([{ publication_id: 7_865_551 }]);
+        expect(extractSubstackArchivePosts([{ publication_id: 5_455_933 }])).toEqual([{ publication_id: 5_455_933 }]);
+        expect(extractSubstackArchivePosts({ posts: [] })).toEqual([]);
+        expect(extractSubstackArchivePosts(undefined)).toEqual([]);
+    });
+
+    it('resolves a primary publication subdomain from public_profile safely', () => {
+        expect(
+            resolveSubstackPrimarySubdomain({
+                id: 427_379_360,
+                handle: '1234475826',
+                primaryPublication: { subdomain: 'benjaminusagi267' },
+            })
+        ).toBe('benjaminusagi267');
+
+        expect(
+            resolveSubstackPrimarySubdomain({
+                id: 1,
+                handle: 'writer',
+                publicationUsers: [
+                    { is_primary: false, public: true, role: 'contributor', publication: { subdomain: 'other' } },
+                    { is_primary: true, public: true, role: 'admin', publication: { subdomain: 'primarypub' } },
+                ],
+            })
+        ).toBe('primarypub');
+
+        expect(
+            resolveSubstackPrimarySubdomain({
+                id: 2,
+                handle: 'adminonly',
+                publicationUsers: [{ is_primary: false, public: true, role: 'admin', publication: { subdomain: 'adminpub' } }],
+            })
+        ).toBe('adminpub');
+
+        expect(
+            resolveSubstackPrimarySubdomain({
+                id: 3,
+                handle: 'unsafe',
+                primaryPublication: { subdomain: 'evil.com/path' },
+                publicationUsers: [{ is_primary: true, public: false, role: 'admin', publication: { subdomain: 'hiddenpub' } }],
+            })
+        ).toBeUndefined();
+    });
+
+    it('resolves Notes author metadata directly from public_profile including Notes-only accounts', () => {
+        const author = resolveSubstackAuthorFromPublicProfile(
+            {
+                id: 427_379_360,
+                name: '本杰明乌萨奇',
+                handle: '1234475826',
+                photo_url: 'https://example.com/avatar.jpg',
+                bio: '',
+                primaryPublication: {
+                    subdomain: 'benjaminusagi267',
+                    logo_url: 'https://example.com/logo.png',
+                },
+                publicationUsers: [
+                    {
+                        is_primary: true,
+                        public: true,
+                        role: 'admin',
+                        publication: {
+                            subdomain: 'benjaminusagi267',
+                            hero_text: 'My personal Substack',
+                            logo_url: 'https://example.com/logo.png',
+                        },
+                    },
+                ],
+            },
+            '1234475826'
+        );
+
+        expect(author).toEqual({
+            profileId: 427_379_360,
+            handle: '1234475826',
+            name: '本杰明乌萨奇',
+            description: 'My personal Substack',
+            image: 'https://example.com/avatar.jpg',
+            profile: {
+                id: 427_379_360,
+                name: '本杰明乌萨奇',
+                handle: '1234475826',
+                photo_url: 'https://example.com/avatar.jpg',
+                primaryPublication: {
+                    logo_url: 'https://example.com/logo.png',
+                },
+            },
+        });
+
+        const notesOnly = resolveSubstackAuthorFromPublicProfile(
+            {
+                id: 99,
+                name: 'Notes Author',
+                handle: 'notesauthor',
+                bio: 'Only posts notes',
+            },
+            'notesauthor'
+        );
+        expect(notesOnly?.profileId).toBe(99);
+        expect(notesOnly?.description).toBe('Only posts notes');
+
+        expect(resolveSubstackAuthorFromPublicProfile({ id: 100, profile_disabled: true }, 'disabled')).toBeUndefined();
+        expect(resolveSubstackAuthorFromPublicProfile({}, 'missing')).toBeUndefined();
     });
 });

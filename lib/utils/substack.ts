@@ -2,6 +2,25 @@ import { encodeXML } from 'entities';
 
 import type { DataItem } from '@/types';
 import { parseDate } from '@/utils/parse-date';
+import { isValidHost } from '@/utils/valid-host';
+
+const SUBSTACK_HANDLE_REGEX = /^\w(?:[\w.-]{0,62}\w)?$/;
+
+export type SubstackHeaders = {
+    Referer: string;
+    'User-Agent': string;
+    Cookie?: string;
+};
+
+export type SubstackTarget =
+    | {
+          type: 'handle';
+          handle: string;
+      }
+    | {
+          type: 'subdomain';
+          subdomain: string;
+      };
 
 export type SubstackAuthor = {
     id?: number;
@@ -24,6 +43,13 @@ export type SubstackPost = {
     postTags?: Array<{ name?: string }>;
 };
 
+export type SubstackArchiveResponse =
+    | SubstackPost[]
+    | {
+          posts?: SubstackPost[];
+          nextCursor?: string;
+      };
+
 export type SubstackPublicationResponse = {
     pub?: {
         author_id?: number;
@@ -37,10 +63,43 @@ export type SubstackPublicationResponse = {
     };
 };
 
+export type SubstackPublicProfilePublication = {
+    id?: number;
+    name?: string;
+    subdomain?: string;
+    hero_text?: string;
+    logo_url?: string;
+};
+
+export type SubstackPublicProfileResponse = {
+    id?: number;
+    name?: string;
+    handle?: string;
+    photo_url?: string;
+    bio?: string;
+    profile_disabled?: boolean;
+    primaryPublication?: SubstackPublicProfilePublication;
+    publicationUsers?: Array<{
+        is_primary?: boolean;
+        public?: boolean;
+        role?: string;
+        publication?: SubstackPublicProfilePublication;
+    }>;
+};
+
 export type SubstackProfile = SubstackAuthor & {
     primaryPublication?: {
         logo_url?: string;
     };
+};
+
+export type SubstackResolvedAuthor = {
+    profileId: number;
+    handle: string;
+    name: string;
+    description: string;
+    image: string;
+    profile: SubstackProfile;
 };
 
 type SubstackFeedItem = {
@@ -113,6 +172,91 @@ export type SubstackActivityItem = {
 export type SubstackActivityFeed = {
     items?: SubstackActivityItem[];
 };
+
+export function parseSubstackTarget(input: string): SubstackTarget | undefined {
+    if (input.startsWith('@')) {
+        const handle = input.slice(1).toLowerCase();
+        if (!handle || handle.includes('..') || !SUBSTACK_HANDLE_REGEX.test(handle)) {
+            return;
+        }
+        return { type: 'handle', handle };
+    }
+
+    const subdomain = input.toLowerCase();
+    if (!isValidHost(subdomain)) {
+        return;
+    }
+
+    return { type: 'subdomain', subdomain };
+}
+
+export function buildSubstackHeaders(referer: string, userAgent: string, cookie?: string): SubstackHeaders {
+    return {
+        Referer: referer,
+        'User-Agent': userAgent,
+        ...(cookie && { Cookie: cookie }),
+    };
+}
+
+export function extractSubstackArchivePosts(archive?: SubstackArchiveResponse): SubstackPost[] {
+    if (Array.isArray(archive)) {
+        return archive;
+    }
+
+    return Array.isArray(archive?.posts) ? archive.posts : [];
+}
+
+export function resolveSubstackPrimarySubdomain(profile?: SubstackPublicProfileResponse): string | undefined {
+    if (!profile || profile.profile_disabled) {
+        return;
+    }
+
+    const primarySubdomain = profile.primaryPublication?.subdomain;
+    if (primarySubdomain && isValidHost(primarySubdomain)) {
+        return primarySubdomain.toLowerCase();
+    }
+
+    const publicUsers = profile.publicationUsers?.filter((entry) => entry.public !== false) ?? [];
+    const fallbackPublication = publicUsers.find((entry) => entry.is_primary && isValidHost(entry.publication?.subdomain)) ?? publicUsers.find((entry) => entry.role === 'admin' && isValidHost(entry.publication?.subdomain));
+
+    return fallbackPublication?.publication?.subdomain?.toLowerCase();
+}
+
+export function resolveSubstackAuthorFromPublicProfile(profile: SubstackPublicProfileResponse | undefined, fallbackHandle: string): SubstackResolvedAuthor | undefined {
+    if (!profile?.id || profile.profile_disabled) {
+        return;
+    }
+
+    const handle = profile.handle || fallbackHandle;
+    const name = profile.name || handle;
+    const primaryUserPublication = profile.publicationUsers?.find((entry) => entry.is_primary && entry.public !== false)?.publication;
+    const logoUrl = profile.primaryPublication?.logo_url || primaryUserPublication?.logo_url;
+    const heroText = profile.primaryPublication?.hero_text || primaryUserPublication?.hero_text;
+    const description = profile.bio || heroText || `${name}'s Substack Notes`;
+    const image = profile.photo_url || logoUrl || '';
+
+    const resolvedProfile: SubstackProfile = {
+        id: profile.id,
+        name,
+        handle,
+        ...(profile.photo_url && { photo_url: profile.photo_url }),
+        ...(profile.bio && { bio: profile.bio }),
+        ...(logoUrl && {
+            primaryPublication: {
+                logo_url: logoUrl,
+            },
+        }),
+    };
+
+    return {
+        profileId: profile.id,
+        handle,
+        name,
+        description,
+        image,
+        profile: resolvedProfile,
+    };
+}
 
 export function getSubstackPostSlug(link?: string) {
     if (!link) {
