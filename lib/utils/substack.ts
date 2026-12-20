@@ -232,7 +232,7 @@ export function resolveSubstackAuthorFromPublicProfile(profile: SubstackPublicPr
     const primaryUserPublication = profile.publicationUsers?.find((entry) => entry.is_primary && entry.public !== false)?.publication;
     const logoUrl = profile.primaryPublication?.logo_url || primaryUserPublication?.logo_url;
     const heroText = profile.primaryPublication?.hero_text || primaryUserPublication?.hero_text;
-    const description = profile.bio || heroText || `${name}'s Substack Notes`;
+    const description = profile.bio || heroText || `${name}'s Substack`;
     const image = profile.photo_url || logoUrl || '';
 
     const resolvedProfile: SubstackProfile = {
@@ -256,6 +256,40 @@ export function resolveSubstackAuthorFromPublicProfile(profile: SubstackPublicPr
         image,
         profile: resolvedProfile,
     };
+}
+
+export function mergeSubstackItems(posts: DataItem[], notes: DataItem[]): DataItem[] {
+    const seen = new Set<string>();
+    const merged: DataItem[] = [];
+
+    for (const item of [...posts, ...notes]) {
+        const key = item.guid || item.link;
+        if (key) {
+            if (seen.has(key)) {
+                continue;
+            }
+            seen.add(key);
+        }
+        merged.push(item);
+    }
+
+    return merged.toSorted((a, b) => {
+        const timestampA = getSubstackTimestamp(a.pubDate);
+        const timestampB = getSubstackTimestamp(b.pubDate);
+        if (timestampA === timestampB) {
+            return 0;
+        }
+        return timestampB - timestampA;
+    });
+}
+
+function getSubstackTimestamp(value?: DataItem['pubDate']): number {
+    if (value === undefined || value === null) {
+        return -Infinity;
+    }
+
+    const timestamp = value instanceof Date ? value.getTime() : new Date(value).getTime();
+    return Number.isFinite(timestamp) ? timestamp : -Infinity;
 }
 
 export function getSubstackPostSlug(link?: string) {

@@ -1,14 +1,10 @@
-import pMap from 'p-map';
-
 import { config } from '@/config';
 import InvalidParameterError from '@/errors/types/invalid-parameter';
 import type { Route } from '@/types';
 import { ViewType } from '@/types';
-import cache from '@/utils/cache';
-import logger from '@/utils/logger';
-import ofetch from '@/utils/ofetch';
-import parser from '@/utils/rss-parser';
-import { buildSubstackHeaders, buildSubstackPostItem, getSubstackPostSlug, parseSubstackTarget, resolveSubstackPrimarySubdomain, type SubstackPost, type SubstackPublicProfileResponse } from '@/utils/substack';
+import { buildSubstackHeaders, parseSubstackTarget, resolveSubstackPrimarySubdomain } from '@/utils/substack';
+
+import { fetchSubstackPublicationFeed, fetchSubstackPublicProfile } from './utils';
 
 export const route: Route = {
     path: '/subscribe/:user',
@@ -33,7 +29,7 @@ export const route: Route = {
     },
     radar: [
         {
-            source: ['substack.com/:user', 'substack.com/:user/posts'],
+            source: ['substack.com/:user/posts'],
             target: '/subscribe/:user',
         },
     ],
@@ -54,11 +50,7 @@ async function resolvePublicationSubdomain(user: string, cookie?: string) {
     }
 
     const readerHeaders = buildSubstackHeaders('https://substack.com/', config.ua, cookie);
-    const publicProfile = await cache.tryGet(`substack:public-profile:v1:${target.handle}`, () =>
-        ofetch<SubstackPublicProfileResponse>(`https://substack.com/api/v1/user/${encodeURIComponent(target.handle)}/public_profile`, {
-            headers: readerHeaders,
-        })
-    );
+    const publicProfile = await fetchSubstackPublicProfile(target.handle, readerHeaders);
     const subdomain = resolveSubstackPrimarySubdomain(publicProfile);
     if (!subdomain) {
         throw new Error(`Unable to resolve a Substack publication for @${target.handle}`);
@@ -70,36 +62,5 @@ async function resolvePublicationSubdomain(user: string, cookie?: string) {
 async function handler(ctx) {
     const cookie = config.substack.cookie;
     const subdomain = await resolvePublicationSubdomain(ctx.req.param('user'), cookie);
-
-    const baseUrl = `https://${subdomain}.substack.com`;
-    const headers = buildSubstackHeaders(baseUrl, config.ua, cookie);
-    const response = await ofetch<string>(`${baseUrl}/feed`, { headers });
-    const feed = await parser.parseString(response);
-
-    const item = await pMap(
-        feed.items,
-        async (item) => {
-            const slug = getSubstackPostSlug(item.link);
-            if (!slug) {
-                return buildSubstackPostItem(item, undefined, subdomain);
-            }
-
-            try {
-                const post = await cache.tryGet(`substack:post:v2:${subdomain}:${slug}`, () => ofetch<SubstackPost>(`${baseUrl}/api/v1/posts/${encodeURIComponent(slug)}`, { headers }));
-                return buildSubstackPostItem(item, post, subdomain);
-            } catch (error) {
-                logger.warn(`[substack/subscribe] Failed to fetch post ${slug}: ${error instanceof Error ? error.message : String(error)}`);
-                return buildSubstackPostItem(item, undefined, subdomain);
-            }
-        },
-        { concurrency: 5 }
-    );
-
-    return {
-        title: feed.title ?? 'Substack',
-        description: feed.description ?? `${subdomain}'s Substack`,
-        link: feed.link ?? baseUrl,
-        image: feed.image?.url ?? '',
-        item,
-    };
+    return fetchSubstackPublicationFeed(subdomain, cookie);
 }
