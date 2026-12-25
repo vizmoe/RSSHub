@@ -3,9 +3,9 @@ import { renderToString } from 'hono/jsx/dom/server';
 
 import type { Route } from '@/types';
 import got from '@/utils/got';
-import md5 from '@/utils/md5';
+import { md5 } from '@/utils/hash';
 import ofetch from '@/utils/ofetch';
-import { parseDate } from '@/utils/parse-date';
+import { parseDate } from '@/utils/time';
 
 export const route: Route = {
     path: '/pulse/:user/:repo/:period?',
@@ -76,28 +76,26 @@ interface PulseCommitter {
 
 async function handler(ctx) {
     const { user, repo, period } = ctx.req.param();
+
     const periods = ['daily', 'halfweekly', 'weekly', 'monthly'];
     const pulsePeriod = periods.includes(period) ? period : periods[2];
+
     const baseUrl = 'https://github.com';
     const link = `${baseUrl}/${user}/${repo}/pulse/${pulsePeriod}`;
     const { data: pulsePage } = await got(link);
     const $ = load(pulsePage);
-    const embeddedData = $('react-app[app-name="repos-pulse"] script[data-target="react-app.embeddedData"]').text();
+    const embeddedData = $('react-app script[data-target="react-app.embeddedData"]').text();
     if (!embeddedData) {
         throw new Error('GitHub Pulse page does not provide the expected public data endpoints.');
     }
-    const paths = JSON.parse(embeddedData).payload?.pulseRoute;
-    if (!paths?.overviewDataPath || !paths.diffstatSummaryPath || !paths.committerDataPath) {
-        throw new Error('GitHub Pulse page is missing its public data endpoints.');
-    }
+    const paths = JSON.parse(embeddedData).payload.pulseRoute;
     const options = { headers: { Accept: 'application/json' } };
     const [overview, diffstat, committers] = await Promise.all([
         ofetch<PulseOverview>(new URL(`${paths.overviewDataPath}/${pulsePeriod}`, baseUrl).href, options),
         ofetch<PulseDiffstat>(new URL(`${paths.diffstatSummaryPath}/${pulsePeriod}`, baseUrl).href, options),
         ofetch<PulseCommitter[]>(new URL(`${paths.committerDataPath}/${pulsePeriod}`, baseUrl).href, options),
     ]);
-    const [periodFrom, periodTo] = overview.rangeLabel?.split(' – ', 2) ?? [];
-    const pubDate = periodTo ? parseDate(`${periodTo} UTC`) : undefined;
+    const [periodFrom, periodTo] = overview.rangeLabel.split(' – ', 2);
     const sections = [
         { heading: 'Releases', entries: overview.releases, dateField: 'createdAt' },
         { heading: 'Merged pull requests', entries: overview.mergedPulls, dateField: 'mergedAt' },
@@ -106,19 +104,6 @@ async function handler(ctx) {
         { heading: 'Opened issues', entries: overview.newIssues, dateField: 'createdAt' },
         { heading: 'Discussions', entries: overview.discussions, dateField: 'createdAt' },
     ] as const;
-    if (
-        overview.period !== pulsePeriod ||
-        !periodFrom ||
-        !pubDate ||
-        !Number.isFinite(pubDate.getTime()) ||
-        !Number.isFinite(overview.totalPullRequests) ||
-        !Number.isFinite(overview.totalIssues) ||
-        !Number.isFinite(diffstat.totalCommits) ||
-        !Array.isArray(committers) ||
-        sections.some(({ entries }) => !Array.isArray(entries))
-    ) {
-        throw new Error('GitHub Pulse returned incomplete statistics or an invalid date range.');
-    }
 
     return {
         title: `${user}/${repo} ${pulsePeriod} Pulse`,
@@ -140,7 +125,7 @@ async function handler(ctx) {
                             {diffstat.authorsWithCommits} authors made {diffstat.masterCommits} commits to {diffstat.defaultBranch} and {diffstat.totalCommits} commits across all branches.
                             {diffstat.filesChanged} files changed with {diffstat.additions} additions and {diffstat.deletions} deletions.
                         </p>
-                        <a href={new URL(diffstat.comparePathUrl, baseUrl).href}>Compare changes</a>
+                        {diffstat.comparePathUrl ? <a href={new URL(diffstat.comparePathUrl, baseUrl).href}>Compare changes</a> : null}
                         <ul>
                             {committers.map((committer) => (
                                 <li>
@@ -163,7 +148,7 @@ async function handler(ctx) {
                         ))}
                     </>
                 ),
-                pubDate,
+                pubDate: parseDate(periodTo, 'MMMM D, YYYY'),
             },
         ],
     };

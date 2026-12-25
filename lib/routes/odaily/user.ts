@@ -3,8 +3,8 @@ import pMap from 'p-map';
 import type { Route } from '@/types';
 import cache from '@/utils/cache';
 import ofetch from '@/utils/ofetch';
-import { parseDate } from '@/utils/parse-date';
 import { getRouteLimit } from '@/utils/route-limit';
+import { parseDate } from '@/utils/time';
 
 import { rootUrl } from './utils';
 
@@ -33,10 +33,11 @@ export const route: Route = {
 };
 
 type AuthorPost = { id: number; title: string; publishTimestamp: number; tags: Array<{ name: string }> };
-type AuthorPostDetail = { content: string; author?: { nickname: string } };
+type AuthorPostDetail = { content: string; author: { nickname: string } };
 
 async function handler(ctx) {
     const id = ctx.req.param('id');
+
     const query = new URLSearchParams({ page: '1', size: String(getRouteLimit(ctx, 25)), authorId: id });
     const response = await ofetch<{ data: { list: AuthorPost[] } }>(`https://web-api.odaily.news/post/page?${query}`);
     const items = await pMap(
@@ -45,8 +46,9 @@ async function handler(ctx) {
             const link = `${rootUrl}/post/${item.id}`;
             const detail = await cache.tryGet(link + ':body', async () => {
                 const response = await ofetch<{ data: AuthorPostDetail }>(`https://web-api.odaily.news/post/detail/${item.id}`);
-                return { description: response.data.content, author: response.data.author?.nickname };
+                return { description: response.data.content, author: response.data.author.nickname };
             });
+
             return { title: item.title, link, pubDate: parseDate(item.publishTimestamp), category: item.tags.map((tag) => tag.name), ...detail };
         },
         { concurrency: 3 }

@@ -6,7 +6,7 @@ import sanitizeHtml from 'sanitize-html';
 import type { Route } from '@/types';
 import cache from '@/utils/cache';
 import got from '@/utils/got';
-import { parseDate } from '@/utils/parse-date';
+import { parseDate } from '@/utils/time';
 
 export const route: Route = {
     path: '/stock_comments/:id',
@@ -30,8 +30,10 @@ export const route: Route = {
     maintainers: ['zytomorrow'],
     handler,
 };
+
 async function handler(ctx) {
     const id = ctx.req.param('id');
+
     const res = await got({
         method: 'get',
         url: `https://xueqiu.com/query/v1/symbol/search/status?u=11111&count=100&comment=0&symbol=${id}&source=all&sort=time`,

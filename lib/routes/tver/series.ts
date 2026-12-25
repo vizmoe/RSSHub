@@ -4,7 +4,7 @@ import pMap from 'p-map';
 import type { Data, DataItem, Route } from '@/types';
 import cache from '@/utils/cache';
 import ofetch from '@/utils/ofetch';
-import { parseDate } from '@/utils/parse-date';
+import { parseDate } from '@/utils/time';
 
 export const route: Route = {
     path: '/series/:id',
@@ -23,6 +23,7 @@ export const route: Route = {
     maintainers: ['yuikisaito'],
     handler,
 };
+
 const commonHeaders = {
     Accept: '*/*',
     'Accept-Language': 'ja,en-US;q=0.7,en;q=0.3',
@@ -35,8 +36,8 @@ const commonHeaders = {
 };
 interface EpisodeDetails {
     description?: string;
-    viewStatus?: {
-        startAt?: number;
+    viewStatus: {
+        startAt: number;
     };
 }
 interface SeriesEpisodes {
@@ -53,15 +54,9 @@ interface SeriesEpisodes {
         }>;
     };
 }
-function getPublicationDate(startAt: number | undefined) {
-    if (typeof startAt !== 'number' || !Number.isFinite(startAt) || startAt <= 0) {
-        return;
-    }
-    const date = parseDate(startAt, 'X');
-    return Number.isFinite(date.getTime()) ? date : undefined;
-}
 async function handler(ctx: Context): Promise<Data> {
     const { id } = ctx.req.param();
+
     const browserRequest = {
         method: 'POST',
         body: 'device_type=pc',
@@ -73,8 +68,11 @@ async function handler(ctx: Context): Promise<Data> {
         credentials: 'omit',
         mode: 'cors',
     } as const;
+
     const { result: browser } = await ofetch('https://platform-api.tver.jp/v2/api/platform_users/browser/create', browserRequest);
+
     const { platform_uid: platformUid, platform_token: platformToken } = browser;
+
     const seriesRequest = {
         method: 'GET',
         headers: commonHeaders,
@@ -82,7 +80,9 @@ async function handler(ctx: Context): Promise<Data> {
         credentials: 'omit',
         mode: 'cors',
     } as const;
+
     const { title, description, broadcastProvider } = await ofetch(`https://statics.tver.jp/content/series/${id}.json`, seriesRequest);
+
     const episodesRequest = {
         method: 'GET',
         headers: {
@@ -93,21 +93,24 @@ async function handler(ctx: Context): Promise<Data> {
         credentials: 'omit',
         mode: 'cors',
     } as const;
+
     const { result } = await ofetch<SeriesEpisodes>(`https://platform-api.tver.jp/service/api/v1/callSeriesEpisodes/${id}?platform_uid=${platformUid}&platform_token=${platformToken}`, episodesRequest);
     const items: DataItem[] = await pMap(
         (result.contents?.[0]?.contents ?? []).filter((i) => i.type === 'episode'),
         async (i) => {
             const episode = await cache.tryGet<EpisodeDetails>(`tver:episode:${i.content.id}:${i.content.version ?? ''}`, () => ofetch(`https://statics.tver.jp/content/episode/${i.content.id}.json`, seriesRequest));
+
             return {
                 title: i.content.title,
                 link: `https://tver.jp/episodes/${i.content.id}`,
                 image: `https://statics.tver.jp/images/content/thumbnail/episode/xlarge/${i.content.id}.jpg`,
                 description: episode.description,
-                pubDate: getPublicationDate(episode.viewStatus?.startAt),
+                pubDate: parseDate(episode.viewStatus.startAt, 'X'),
             };
         },
         { concurrency: 3 }
     );
+
     return {
         title: 'TVer - ' + title,
         description,

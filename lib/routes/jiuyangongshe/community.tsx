@@ -1,13 +1,15 @@
 import type { Context } from 'hono';
+import { raw } from 'hono/html';
 import { renderToString } from 'hono/jsx/dom/server';
+import pMap from 'p-map';
 
 import type { Data, Route } from '@/types';
 import { ViewType } from '@/types';
-import md5 from '@/utils/md5';
+import cache from '@/utils/cache';
+import { md5 } from '@/utils/hash';
 import ofetch from '@/utils/ofetch';
-import { parseDate } from '@/utils/parse-date';
 import { getRouteLimit } from '@/utils/route-limit';
-import timezone from '@/utils/timezone';
+import { parseDate } from '@/utils/time';
 
 interface User {
     follow_type: number;
@@ -91,7 +93,30 @@ interface Community {
     serverTime: number;
 }
 
-const render = (data) =>
+interface ArticleDetail {
+    errCode: string;
+    msg: string;
+    data?: {
+        content?: string;
+    };
+}
+
+interface RenderData {
+    cover?: string | null;
+    content: string;
+    isHtml?: boolean;
+}
+
+const getAuthHeaders = () => {
+    const time = String(Temporal.Now.instant().epochMilliseconds);
+    return {
+        platform: '3',
+        timestamp: time,
+        token: md5(`Uu0KfOB8iUP69d3c:${time}`),
+    };
+};
+
+const render = (data: RenderData) =>
     renderToString(
         <>
             {data.cover ? (
@@ -100,7 +125,7 @@ const render = (data) =>
                     <br />
                 </>
             ) : null}
-            {data.content}
+            {data.isHtml ? <>{raw(data.content)}</> : data.content}
         </>
     );
 
@@ -122,14 +147,9 @@ export const route: Route = {
 async function handler(ctx: Context): Promise<Data> {
     const link = 'https://www.jiuyangongshe.com';
 
-    const time = String(Date.now());
     const response = await ofetch<Community>('https://app.jiuyangongshe.com/jystock-app/api/v2/article/community', {
         method: 'POST',
-        headers: {
-            platform: '3',
-            timestamp: time,
-            token: md5(`Uu0KfOB8iUP69d3c:${time}`),
-        },
+        headers: getAuthHeaders(),
         body: {
             category_id: '',
             limit: getRouteLimit(ctx, 30),
@@ -140,14 +160,46 @@ async function handler(ctx: Context): Promise<Data> {
         },
     });
 
-    const items = response.data.result.map((item) => ({
-        title: item.title,
-        description: render({ cover: item.cover, content: item.content }),
-        link: `${link}/a/${item.article_id}`,
-        pubDate: parseCreatedAt(item.create_time),
-        author: item.user.nickname,
-        category: item.stock_list.map((stock) => stock.name),
-    }));
+    const items = await pMap(
+        response.data.result,
+        async (item) => {
+            const articleLink = `${link}/a/${item.article_id}`;
+            let content = item.content;
+            let isHtml = false;
+
+            try {
+                const detailContent = await cache.tryGet(`jiuyangongshe:detail:${item.article_id}`, async () => {
+                    const detail = await ofetch<ArticleDetail>('https://app.jiuyangongshe.com/jystock-app/api/v2/article/detail', {
+                        method: 'POST',
+                        headers: getAuthHeaders(),
+                        body: {
+                            article_id: item.article_id,
+                        },
+                    });
+                    if (detail.errCode !== '0' || !detail.data?.content) {
+                        throw new Error(`Failed to fetch detail for ${item.article_id}: ${detail.errCode}`);
+                    }
+                    return detail.data.content;
+                });
+                if (detailContent) {
+                    content = detailContent;
+                    isHtml = true;
+                }
+            } catch {
+                // Fall back to the summary content without caching transient detail failures.
+            }
+
+            return {
+                title: item.title,
+                description: render({ cover: item.cover, content, isHtml }),
+                link: articleLink,
+                pubDate: parseDate(item.create_time, 'YYYY-MM-DD HH:mm:ss', 8),
+                author: item.user.nickname,
+                category: item.stock_list.map((stock) => stock.name),
+            };
+        },
+        { concurrency: 5 }
+    );
 
     return {
         title: '社群 - 韭研公社-研究共享，茁壮成长（原韭菜公社）',
@@ -155,9 +207,4 @@ async function handler(ctx: Context): Promise<Data> {
         language: 'zh-CN',
         item: items,
     };
-}
-
-function parseCreatedAt(value?: string): Date | undefined {
-    const date = value ? parseDate(value, 'YYYY-MM-DD HH:mm:ss', true) : undefined;
-    return date && Number.isFinite(date.getTime()) ? timezone(date, 8) : undefined;
 }

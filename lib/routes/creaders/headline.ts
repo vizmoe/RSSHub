@@ -5,9 +5,8 @@ import iconv from 'iconv-lite';
 import type { DataItem, Route } from '@/types';
 import cache from '@/utils/cache';
 import ofetch from '@/utils/ofetch';
-import { parseDate } from '@/utils/parse-date';
 import { getRouteLimit } from '@/utils/route-limit';
-import timezone from '@/utils/timezone';
+import { compareDates, parseDate } from '@/utils/time';
 
 export const route: Route = {
     path: '/headline',
@@ -25,28 +24,34 @@ async function handler(ctx: Context) {
 
     const $ = load(iconv.decode(Buffer.from(response), 'gbk'));
     const list: DataItem[] = $('ul.newslist li')
-        .slice(0, 10)
         .toArray()
-        .map((item) => {
+        .flatMap((item) => {
             const $item = $(item);
             const a = $item.find('a').eq(1);
 
+            const href = a.attr('href') ?? '';
+            const link = /^https?:\/\//i.test(href) ? href : a.attr('onclick')?.match(/^newsnlink\(\s*\d+\s*,\s*['"](https?:\/\/[^'"]+)['"]\s*\)/i)?.[1];
+            if (!link) {
+                return [];
+            }
+
             return {
                 title: a.text(),
-                link: a.attr('href'),
-                pubDate: timezone(parseDate($item.find('time').text()), 8),
+                link,
+                pubDate: parseDate($item.find('time').text(), 8),
             };
-        });
+        })
+        .slice(0, 10);
 
     const limit = getRouteLimit(ctx, 10);
-    const selected = limit && ctx.req.query('sorted') !== 'false' ? list.toSorted((a, b) => Number(b.pubDate) - Number(a.pubDate)) : list;
+    const selected = ctx.req.query('sorted') === 'false' ? list : list.toSorted((a, b) => compareDates(b.pubDate, a.pubDate));
     const items = await Promise.all(
         selected.slice(0, limit).map((item) =>
             cache.tryGet(item.link!, async () => {
                 const res = await ofetch(item.link!, { responseType: 'arrayBuffer' });
                 const content = load(iconv.decode(Buffer.from(res), 'gbk'));
 
-                item.description = content('#newsContent').html();
+                item.description = content('#newsContent, .diary_content').html();
 
                 return item;
             })

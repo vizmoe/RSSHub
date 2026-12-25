@@ -1,6 +1,7 @@
 import type { DataItem, Language, Route } from '@/types';
 import ofetch from '@/utils/ofetch';
-import { parseDate } from '@/utils/parse-date';
+import { getRouteLimit } from '@/utils/route-limit';
+import { parseDate } from '@/utils/time';
 
 const markdownUrl = 'https://docs.z.ai/release-notes/new-released.md';
 const pageUrl = 'https://docs.z.ai/release-notes/new-released';
@@ -33,8 +34,7 @@ export const route: Route = {
 };
 
 async function handler(ctx) {
-    const requestedLimit = Math.trunc(Number(ctx.req.query('limit')));
-    const limit = Number.isFinite(requestedLimit) && requestedLimit > 0 ? requestedLimit : 30;
+    const limit = getRouteLimit(ctx, 30);
 
     const markdown = await ofetch(markdownUrl);
     const item: DataItem[] = [];

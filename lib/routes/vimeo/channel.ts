@@ -5,8 +5,7 @@ import pMap from 'p-map';
 import type { Route } from '@/types';
 import cache from '@/utils/cache';
 import got from '@/utils/got';
-import { PRESETS } from '@/utils/header-generator';
-import { parseDate } from '@/utils/parse-date';
+import { parseDate } from '@/utils/time';
 
 import { renderDescription } from './templates/description';
 
@@ -32,6 +31,7 @@ export const route: Route = {
     maintainers: ['MisteryMonster'],
     handler,
 };
+
 async function handler(ctx) {
     const channel = ctx.req.param('channel');
     const url = `https://vimeo.com/channels/${channel}/videos`;
@@ -44,34 +44,24 @@ async function handler(ctx) {
     });
     const $ = load(page1.data);
     const list = $('ol li.clearfix');
+
     const description = await pMap(
         list.toArray(),
-        (item) => {
+        async (item) => {
             const $item = $(item);
             const link = $item.find('.more').attr('href');
-            return recoverFailure(
-                cache.tryGet(link!, async () => {
-                    const response2 = await got({
-                        method: 'get',
-                        url: `https://vimeo.com${link}/description?breeze=1`,
-                        headers: {
-                            'X-Requested-With': 'XMLHttpRequest',
-                        },
-                        headerGeneratorOptions: PRESETS.MODERN_IOS,
-                    });
-                    const articledata = response2.data;
-                    const $2 = load(articledata);
-                    $2('span').remove();
-                    return $2.html();
-                }),
-                (error) => {
-                    if (error.response?.status === 451) {
-                        // The public channel summary remains available when the description is legally unavailable.
-                        return $item.find('.description').html() ?? '';
-                    }
-                    throw error;
+            try {
+                return await cache.tryGet(link!, async () => {
+                    const { data: videos } = await got(`https://vimeo.com/api/v2/video${link}.json`);
+                    return videos[0].description;
+                });
+            } catch (error) {
+                if (error instanceof FetchError && error.response?.status === 404) {
+                    // The channel still lists videos that the API does not return.
+                    return $item.find('.description').html();
                 }
-            );
+                throw error;
+            }
         },
         { concurrency: 3, stopOnError: false }
     );
@@ -82,27 +72,16 @@ async function handler(ctx) {
             const $item = $(item);
             const title = $item.find('.title a').text();
             const author = $item.find('.meta a').text();
-            const publicationTime = $item.find('time').attr('datetime');
             return {
                 title,
                 description: renderDescription({
                     videoUrl: $item.find('.more').attr('href')!,
                     vdescription: description[index] || '',
                 }),
-                pubDate: publicationTime && Number.isFinite(Date.parse(publicationTime)) ? parseDate(publicationTime) : undefined,
+                pubDate: parseDate($item.find('time').attr('datetime')!),
                 link: `https://vimeo.com${$item.find('.more').attr('href')}`,
                 author,
             };
         }),
     };
-}
-async function recoverFailure<T, U>(promise: Promise<T>, recover: (error: FetchError) => U | Promise<U>): Promise<T | U> {
-    try {
-        return await promise;
-    } catch (error) {
-        if (!(error instanceof FetchError)) {
-            throw error;
-        }
-        return recover(error);
-    }
 }

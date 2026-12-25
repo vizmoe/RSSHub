@@ -4,7 +4,7 @@ import type { Context } from 'hono';
 import type { Data, DataItem, Route } from '@/types';
 import cache from '@/utils/cache';
 import got from '@/utils/got';
-import { parseDate } from '@/utils/parse-date';
+import { parseDate } from '@/utils/time';
 
 export const route: Route = {
     path: '/blog/:topic?',
@@ -43,7 +43,8 @@ async function handler(ctx: Context): Promise<Data> {
         .map((e): DataItem => {
             const element = $(e);
             const title = element.find('a').text();
-            const pubDate = parseDate(element.find('time').attr('datetime')!);
+            const date = element.find('time').attr('datetime')!;
+            const pubDate = parseDate(date) ?? parseDate(date, '[ddd] MMM DD YYYY');
             return {
                 title,
                 link: new URL(element.find('a').attr('href')!, 'https://ceph.io').href,

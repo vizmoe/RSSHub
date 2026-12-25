@@ -132,7 +132,7 @@ describe('TSDM forum subscriptions', () => {
     it('retains a source list date when a post date is missing and never fabricates absent dates', async () => {
         respondWith(forumPage(), '<div id="postlist"><div id="postmessage_1">Content without a date</div></div>');
         const feed = await invoke('31', '1');
-        expect(feed.item![0].pubDate).toEqual(new Date('2026-09-22T16:00:00Z'));
+        expect(feed.item![0].pubDate).toEqual(Temporal.Instant.from('2026-09-22T16:00:00Z'));
 
         cache.clients.memoryCache?.clear();
         respondWith(forumPage(threadRow(102).replace(/<em><span>[\s\S]*?<\/span><\/em>/, '')), '<div id="postlist"><div id="postmessage_1">Content without a date</div></div>');
@@ -143,7 +143,7 @@ describe('TSDM forum subscriptions', () => {
     it('interprets historical post dates as UTC+8 independently of server daylight saving time', async () => {
         respondWith(forumPage(threadRow(100)), threadPage.replace('2026-9-23 23:57:24', '2026-1-2 08:30:00'));
         const feed = await invoke();
-        expect(feed.item![0].pubDate).toEqual(new Date('2026-01-02T00:30:00Z'));
+        expect(feed.item![0].pubDate).toEqual(Temporal.Instant.from('2026-01-02T00:30:00Z'));
     });
 
     it.each(['', cookie])('reports missing or expired login instead of an empty feed (cookie=%s)', async (value) => {
@@ -214,7 +214,9 @@ describe('TSDM forum subscriptions', () => {
                 }
                 active++;
                 maximum = Math.max(maximum, active);
-                await new Promise((resolve) => setTimeout(resolve, 10));
+                await new Promise((resolve) => {
+                    setTimeout(resolve, 10);
+                });
                 active--;
                 return HttpResponse.html(threadPage);
             })

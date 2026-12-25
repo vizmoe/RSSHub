@@ -4,8 +4,7 @@ import pMap from 'p-map';
 import type { DataItem, Route } from '@/types';
 import cache from '@/utils/cache';
 import got from '@/utils/got';
-import { parseDate } from '@/utils/parse-date';
-import timezone from '@/utils/timezone';
+import { parseDateStrict } from '@/utils/time';
 
 const rootURL = 'http://jwch.usts.edu.cn/index';
 
@@ -59,7 +58,7 @@ async function handler(ctx) {
                 const details = await cache.tryGet<Pick<DataItem, 'description' | 'author' | 'pubDate'>>(`usts:article-details:v2:${item.link!}`, async () => {
                     const detailResponse = await got(item.link);
                     const content = load(detailResponse.data);
-                    const description = content('div#vsb_content').html();
+                    const description = content('[id^="vsb_content"]').html();
                     if (description === null) {
                         if (/window\.location\.href\s*=\s*['"]https:\/\/sso\.usts\.edu\.cn\/oauth2\.0\/authorize\?/.test(content('script').text())) {
                             throw new ArticleAccessError('This university article requires authentication');
@@ -111,8 +110,5 @@ function parsePublicationDate(value?: string) {
     if (!value) {
         return;
     }
-    const date = parseDate(value, ['YYYY-MM-DD HH:mm:ss', 'YYYY年MM月DD日'], true);
-    if (!Number.isNaN(date.getTime())) {
-        return timezone(date, 8);
-    }
+    return parseDateStrict(value, ['YYYY-MM-DD HH:mm:ss', 'YYYY年MM月DD日'], 8);
 }

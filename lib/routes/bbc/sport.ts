@@ -3,7 +3,7 @@ import { load } from 'cheerio';
 import type { DataItem, Route } from '@/types';
 import cache from '@/utils/cache';
 import ofetch from '@/utils/ofetch';
-import { parseDate } from '@/utils/parse-date';
+import { parseDate } from '@/utils/time';
 
 import { extractInitialData, fetchBbcContent } from './utils';
 
@@ -37,6 +37,7 @@ async function handler(ctx) {
     const list: DataItem[] = Object.values<any>(initialData.data)
         .filter((d) => d.name === 'hierarchical-promo-collection' && d.props.title !== 'Elsewhere on the BBC')
         .flatMap((d) => d.data.promos)
+        .filter((item) => item.url.startsWith('/'))
         .map((item) => ({
             title: item.headline,
             description: item.description,

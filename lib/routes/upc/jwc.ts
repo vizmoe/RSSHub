@@ -4,13 +4,13 @@ import pMap from 'p-map';
 import type { DataItem, Route } from '@/types';
 import cache from '@/utils/cache';
 import got from '@/utils/got';
-import { parseDate } from '@/utils/parse-date';
-import timezone from '@/utils/timezone';
+import { parseDate } from '@/utils/time';
 
 interface AppArticle {
     content: string;
     author: string;
 }
+
 const handler = async (ctx) => {
     const { type = 'tzgg' } = ctx.req.param();
     const baseUrl = 'https://jwc.upc.edu.cn';
@@ -28,8 +28,7 @@ const handler = async (ctx) => {
                 link: string;
             } => {
                 const $item = $(item);
-                const a = $item.find('a').first();
-                const published = $item.find('.news_meta').text().trim();
+                const a = $item.find('a');
                 let linkStr = a.attr('href');
 
                 linkStr = linkStr!.replace('http://', 'https://');
@@ -39,7 +38,7 @@ const handler = async (ctx) => {
                 return {
                     title: a.text(),
                     link: linkStr,
-                    pubDate: published ? timezone(parseDate(published), 8) : undefined,
+                    pubDate: parseDate($item.find('.news_meta').text(), 8),
                 };
             }
         );
@@ -51,6 +50,7 @@ const handler = async (ctx) => {
                 try {
                     const { data: response } = await got(item.link);
                     const $ = load(response);
+
                     if (item.link.includes('news.upc.edu.cn')) {
                         details.description = $('.v_news_content').html();
                         const byline = $('.nr-zz h2').text();
@@ -70,7 +70,7 @@ const handler = async (ctx) => {
                         details.description = dataObj!.content;
                         details.author = dataObj!.author;
                     } else {
-                        const content = $('.read').first();
+                        const content = $('.read');
                         content.find('[pdfsrc]').each((_, el) => {
                             const attachment = $(el);
                             const title = attachment.attr('sudyfile-attr')?.match(/'title':'(.+?)'/)?.[1] ?? 'PDF';
@@ -82,8 +82,7 @@ const handler = async (ctx) => {
                             $('.arti_publisher')
                                 .first()
                                 .text()
-                                .replace(/^发布者[：:]\s*/, '')
-                                .trim() || undefined;
+                                .replace(/^发布者[：:]\s*/, '') || undefined;
                     }
                 } catch {
                     // Some notices require access that is unavailable anonymously.
@@ -94,6 +93,7 @@ const handler = async (ctx) => {
         },
         { concurrency: 3 }
     );
+
     return {
         title: `${$('title').text()}-教务处通知-中国石油大学（华东）`,
 
@@ -102,6 +102,7 @@ const handler = async (ctx) => {
         item: items,
     };
 };
+
 export const route: Route = {
     path: '/jwc/:type?',
     categories: ['university'],

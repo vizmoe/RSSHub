@@ -4,8 +4,7 @@ import type { Context } from 'hono';
 import type { DataItem, Route } from '@/types';
 import cache from '@/utils/cache';
 import ofetch from '@/utils/ofetch';
-import { parseDate } from '@/utils/parse-date';
-import timezone from '@/utils/timezone';
+import { parseDate } from '@/utils/time';
 
 const articleHosts = new Set(['gcxy.cug.edu.cn', 'wenming.cug.edu.cn']);
 
@@ -16,7 +15,7 @@ export const route: Route = {
     parameters: { type: '分类，见下表，默认为所有' },
     name: '工程学院',
     maintainers: ['Doradx'],
-    description: `| 学院新闻 | 通知公告 | 党建新闻 | 学术动态 | 本科生培养 | 研究生教育 |
+    description: `| 学院新闻 | 通知公告 | 党建工作 | 学术动态 | 本科生培养 | 研究生培养 |
 | -------- | -------- | -------- | -------- | ---------- | ---------- |
 | xyxw     | tzgg     | djxw     | xsdt     | bkspy      | yjsjy      |`,
     handler,
@@ -26,12 +25,12 @@ async function handler(ctx: Context) {
     const host = 'https://gcxy.cug.edu.cn';
 
     const typeUrl = {
-        xyxw: '/index/xyxw.htm',
-        tzgg: '/index/tzgg.htm',
-        djxw: '/index/djxw.htm',
-        xsdt: '/kxyj/xsdt.htm',
-        bkspy: '/index/bkspy.htm',
-        yjsjy: '/index/yjsjy.htm',
+        xyxw: '/xwgg/xyxw.htm',
+        tzgg: '/xwgg/tzgg.htm',
+        djxw: '/xwgg/djgz.htm',
+        xsdt: '/xshd/xsdt.htm',
+        bkspy: '/xspy/bkspy.htm',
+        yjsjy: '/xspy/yjspy.htm',
     };
 
     const isType = (key: string): key is keyof typeof typeUrl => Object.hasOwn(typeUrl, key);
@@ -54,7 +53,7 @@ async function handler(ctx: Context) {
                 return {
                     title: a.attr('title')!,
                     link: new URL(a.attr('href')!, host + url).href,
-                    pubDate: timezone(parseDate($item.find('span.news-date').text()), 8),
+                    pubDate: parseDate($item.find('span.news-date').text(), 8),
                 };
             });
         return { name, items };

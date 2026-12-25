@@ -4,7 +4,7 @@ import pMap from 'p-map';
 import type { DataItem, Route } from '@/types';
 import cache from '@/utils/cache';
 import got from '@/utils/got';
-import { parseDate } from '@/utils/parse-date';
+import { parseDate } from '@/utils/time';
 
 export const route: Route = {
     path: '/posts',
@@ -21,25 +21,31 @@ export const route: Route = {
     handler,
     description: 'The Gradient Blog Posts',
 };
+
 async function handler() {
     const rootUrl = 'https://thegradient.pub';
     const currentUrl = rootUrl;
+
     const response = await got(currentUrl);
     const $ = load(response.data);
+
     const posts = $('.c-post-card-wrap')
         .toArray()
         .map((item) => {
             const $item = $(item);
             const $link = $item.find('.c-post-card__title-link');
             const $meta = $item.find('.c-post-card__meta');
+
             const href = $link.attr('href');
             const title = $link.text();
             const dateStr = $meta.find('time').attr('datetime');
+
             if (!href || !title) {
                 return null;
             }
+
             const link = new URL(href, rootUrl).href;
-            const pubDate = dateStr ? parseDate(`${dateStr}T00:00:00Z`) : undefined;
+            const pubDate = parseDate(`${dateStr}T00:00:00Z`);
             return {
                 title,
                 link,
@@ -47,6 +53,7 @@ async function handler() {
             };
         })
         .filter((post) => post !== null);
+
     const items = await pMap(
         posts,
         async (post) => ({
@@ -55,6 +62,7 @@ async function handler() {
                 try {
                     const detailResponse = await got(post.link);
                     const $detail = load(detailResponse.data);
+
                     const published = $detail('meta[property="article:published_time"]').attr('content');
                     const modified = $detail('meta[property="article:modified_time"]').attr('content');
                     return {
@@ -63,14 +71,11 @@ async function handler() {
                         description: $detail('.c-content').html(),
                         category: $detail('meta[property="article:tag"]')
                             .toArray()
-                            .map((tag) => $detail(tag).attr('content')!)
-                            .filter(Boolean),
-                        author:
-                            $detail('.c-widget-author__title')
-                                .toArray()
-                                .map((author) => $detail(author).text().trim())
-                                .filter(Boolean)
-                                .join(', ') || undefined,
+                            .map((tag) => $detail(tag).attr('content')!),
+                        author: $detail('.c-widget-author__title')
+                            .toArray()
+                            .map((author) => $detail(author).text().trim())
+                            .join(', '),
                     };
                 } catch {
                     return {};
@@ -79,6 +84,7 @@ async function handler() {
         }),
         { concurrency: 3 }
     );
+
     return {
         title: 'The Gradient Blog',
         link: rootUrl,

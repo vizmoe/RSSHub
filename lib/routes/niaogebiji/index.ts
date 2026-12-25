@@ -4,7 +4,7 @@ import pMap from 'p-map';
 import type { DataItem, Route } from '@/types';
 import cache from '@/utils/cache';
 import got from '@/utils/got';
-import { parseDate } from '@/utils/parse-date';
+import { parseDate } from '@/utils/time';
 
 export const route: Route = {
     path: '/',
@@ -49,6 +49,7 @@ async function handler() {
             ...(await cache.tryGet(`niaogebiji:home:details:v2:${item.link}`, async () => {
                 const { data: response } = await got(item.link);
                 const $ = load(response);
+
                 return { description: $('.pc_content').html() };
             })),
         }),

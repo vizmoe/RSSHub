@@ -2,7 +2,7 @@ import { load } from 'cheerio';
 
 import type { Route } from '@/types';
 import got from '@/utils/got';
-import { parseDate } from '@/utils/parse-date';
+import { parseDate } from '@/utils/time';
 
 export const route: Route = {
     path: '/versions',
@@ -27,12 +27,14 @@ export const route: Route = {
     handler,
     url: 'zotero.org/',
 };
+
 async function handler() {
     const url = 'https://www.zotero.org/support/changelog';
     const response = await got(url);
     const data = response.data;
     const $ = load(data);
     const list = $('h2');
+
     return {
         title: 'Zotero - Version History',
         link: url,
@@ -49,7 +51,7 @@ async function handler() {
                     .toArray()
                     .map((element) => $.html(element))
                     .join(''),
-                ...(date && { pubDate: parseDate(date) }),
+                ...(date && { pubDate: parseDate(date, 'MMMM D, YYYY') }),
                 link: url + '#' + $item.attr('id'),
             };
         }),

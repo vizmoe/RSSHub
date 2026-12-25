@@ -41,7 +41,7 @@ export const route: Route = {
 
 async function handler(ctx: Context): Promise<Data> {
     const { ncode } = ctx.req.param();
-    const limit = Math.min(getRouteLimit(ctx, 5) ?? 5, 20);
+    const limit = Math.min(getRouteLimit(ctx, 5), 20);
 
     const { baseUrl, novel } = await fetchNovelInfo(ncode);
     novel.story = novel.story.replaceAll('\n', '<br>') || '';
@@ -64,6 +64,7 @@ async function handler(ctx: Context): Promise<Data> {
     // if (novel.noveltype === NovelType.Rensai)
     const totalChapters = novel.general_all_no ?? 1;
     const startChapter = Math.max(totalChapters - limit + 1, 1);
+
     const chapterDates = await fetchChapterPublicationDates(`${baseUrl}/${ncode}/`);
 
     const items = await pMap(

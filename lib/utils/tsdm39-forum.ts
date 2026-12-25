@@ -8,9 +8,10 @@ import InvalidParameterError from '@/errors/types/invalid-parameter';
 import RejectError from '@/errors/types/reject';
 import type { Data, DataItem } from '@/types';
 import cache from '@/utils/cache';
-import md5 from '@/utils/md5';
+import { md5 } from '@/utils/hash';
 import ofetch from '@/utils/ofetch';
-import { parseDate } from '@/utils/parse-date';
+import { getRouteLimit } from '@/utils/route-limit';
+import { parseDate } from '@/utils/time';
 
 interface DiscuzForumSite {
     cachePrefix: string;
@@ -75,7 +76,7 @@ function extractSetCookies(headers: Headers): Record<string, string> {
 }
 
 function extractLoginErrorMessage(rawXml: string): string {
-    const cdata = rawXml.match(/<!\[CDATA\[([\s\S]*?)\]\]>/)?.[1] ?? rawXml;
+    const cdata = /<!\[CDATA\[([\s\S]*?)\]\]>/.exec(rawXml)?.[1] ?? rawXml;
     const withoutScripts = cdata.replaceAll(/<script[\s\S]*?<\/script>/gi, '');
     const text = load(withoutScripts).text().trim();
     return text;
@@ -125,7 +126,7 @@ async function getPasswordSessionCookie(site: DiscuzForumSite, username: string,
         return cookie;
     }
 
-    return (await cache.tryGet(cacheKey, () => loginDiscuzWithPassword(site, username, password), config.cache.contentExpire, false)) as string;
+    return (await cache.tryGet<string>(cacheKey, () => loginDiscuzWithPassword(site, username, password), config.cache.contentExpire, false)) ?? '';
 }
 
 async function createSessionState(site: DiscuzForumSite): Promise<DiscuzSessionState> {
@@ -202,8 +203,7 @@ function parseForumDate(value: string | undefined) {
     if (!value) {
         return;
     }
-    const date = parseDate(`${value.replace(/^发表于\s*/, '').trim()} +0800`, ['YYYY-M-D HH:mm:ss ZZ', 'YYYY-M-D HH:mm ZZ', 'YYYY-M-D ZZ']);
-    return Number.isNaN(date.getTime()) ? undefined : date;
+    return parseDate(value.replace(/^发表于\s*/, '').trim(), ['YYYY-M-D HH:mm:ss', 'YYYY-M-D HH:mm', 'YYYY-M-D'], 8);
 }
 
 async function getDiscuzForumFeed(ctx: Context, site: DiscuzForumSite): Promise<Data> {
@@ -246,8 +246,7 @@ async function getDiscuzForumFeed(ctx: Context, site: DiscuzForumSite): Promise<
         });
     });
 
-    const requestedLimit = Number(ctx.req.query('limit'));
-    const limit = Number.isSafeInteger(requestedLimit) && requestedLimit > 0 ? requestedLimit : 20;
+    const limit = getRouteLimit(ctx, 20);
     const items = await pMap(
         threads.values().take(limit).toArray(),
         async (item) => {

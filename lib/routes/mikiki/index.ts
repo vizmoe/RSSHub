@@ -3,8 +3,8 @@ import { load } from 'cheerio';
 import type { Data, Route } from '@/types';
 import cache from '@/utils/cache';
 import ofetch from '@/utils/ofetch';
-import { parseDate } from '@/utils/parse-date';
 import parser from '@/utils/rss-parser';
+import { parseDate } from '@/utils/time';
 
 export const route: Route = {
     path: '/',
@@ -29,6 +29,10 @@ async function handler(): Promise<Data> {
                 const $ = load(response);
 
                 $('.article-index, .ranking-in-article').remove();
+                $('.article-body img[data-src]').each((_, element) => {
+                    const image = $(element);
+                    image.attr('src', image.attr('data-src')).removeAttr('data-src');
+                });
 
                 return {
                     title: item.title,

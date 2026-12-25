@@ -4,7 +4,7 @@ import pMap from 'p-map';
 import type { DataItem, Language, Route } from '@/types';
 import cache from '@/utils/cache';
 import got from '@/utils/got';
-import { parseDate } from '@/utils/parse-date';
+import { parseDate } from '@/utils/time';
 
 export const route: Route = {
     path: '/:path{.+}?',
@@ -51,7 +51,9 @@ async function handler(ctx) {
                 title: $item.text(),
                 link: new URL($item.attr('href')!, currentUrl).href,
             };
-        });
+        })
+        // Topic pages and partner sites share the card markup, only article addresses carry a date
+        .filter((item) => /\/\d{8}-/.test(item.link!));
 
     items = await pMap(
         items,
@@ -63,7 +65,7 @@ async function handler(ctx) {
 
                 content('.m-interstitial, .m-em-quote svg, .o-self-promo').remove();
 
-                const ldJson = JSON.parse(content('script[type="application/ld+json"]:contains("NewsArticle")').text());
+                const ldJson = JSON.parse(content('script[type="application/ld+json"]').filter(':contains("NewsArticle"), :contains("LiveBlogPosting")').first().text() || '{}');
 
                 article.description = [content('.t-content__chapo').prop('outerHTML'), content('.t-content__main-media').prop('outerHTML'), content('.t-content__body').html()].filter(Boolean).join('');
                 article.pubDate = ldJson.datePublished ? parseDate(ldJson.datePublished) : undefined;
@@ -73,15 +75,7 @@ async function handler(ctx) {
 
                 if (ldJson.audio) {
                     article.itunes_item_image = ldJson.audio.thumbnailUrl;
-                    // TODO: Use Temporal.Duration when https://tc39.es/proposal-temporal/ is GA
-                    const durationMatch = ldJson.audio.duration?.match(/P0DT(\d+)H(\d+)M(\d+)S/);
-                    if (durationMatch) {
-                        let seconds = 0;
-                        for (const part of durationMatch.slice(1)) {
-                            seconds = seconds * 60 + Number.parseInt(part);
-                        }
-                        article.itunes_duration = seconds;
-                    }
+                    article.itunes_duration = ldJson.audio.duration ? Temporal.Duration.from(ldJson.audio.duration).total('seconds') : undefined;
                     article.enclosure_url = ldJson.audio.contentUrl;
                     article.enclosure_type = 'audio/mpeg';
                 }

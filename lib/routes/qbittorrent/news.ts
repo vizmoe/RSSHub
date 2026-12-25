@@ -2,8 +2,8 @@ import { config } from '@/config';
 import type { Data, Route } from '@/types';
 import cache from '@/utils/cache';
 import ofetch from '@/utils/ofetch';
-import { parseDate } from '@/utils/parse-date';
 import parser from '@/utils/rss-parser';
+import { parseDate } from '@/utils/time';
 
 export const route: Route = {
     path: '/news',
@@ -31,6 +31,7 @@ export const route: Route = {
 
 async function handler() {
     const baseUrl = 'https://www.qbittorrent.org';
+
     const feedUrl = `${baseUrl}/news_feed.atom`;
     const response = await cache.tryGet(feedUrl, () => ofetch(feedUrl, { responseType: 'text' }), config.cache.routeExpire, false);
     const feed = await parser.parseString(response);
@@ -51,7 +52,7 @@ async function handler() {
                 link: item.link,
                 guid: item.id,
                 description: item.content,
-                author: item.author || item.creator,
+                author: item.author,
                 pubDate: item.isoDate ? parseDate(item.isoDate) : undefined,
             };
         }),

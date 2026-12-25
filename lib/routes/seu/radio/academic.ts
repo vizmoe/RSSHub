@@ -7,7 +7,8 @@ import type { DataItem, Route } from '@/types';
 import cache from '@/utils/cache';
 import got from '@/utils/got';
 import ofetch from '@/utils/ofetch';
-import { parseDate } from '@/utils/parse-date';
+import { replacePlayers } from '@/utils/sudy-cms';
+import { parseDate } from '@/utils/time';
 
 export const route: Route = {
     path: '/radio/academic',
@@ -48,7 +49,7 @@ async function handler() {
             return {
                 title: a.attr('title')!,
                 link: new URL(a.attr('href')!, host).href,
-                pubDate: $e.find('.Article_PublishDate').text() ? parseDate(`${$e.find('.Article_PublishDate').text()}T00:00:00+08:00`) : undefined,
+                pubDate: parseDate(`${$e.find('.Article_PublishDate').text()}T00:00:00+08:00`),
             };
         });
 
@@ -58,12 +59,10 @@ async function handler() {
             const external = new URL(item.link!).hostname === 'mp.weixin.qq.com';
             try {
                 const detail = await cache.tryGet(item.link!, async () => {
-                    const response = await ofetch.raw(item.link!, { responseType: 'text' });
+                    const response = await ofetch.raw(item.link!);
                     const html = response._data;
-                    if (html === undefined) {
-                        throw new Error(`No article response body was returned for ${item.link}.`);
-                    }
                     const $ = load(html);
+                    replacePlayers($);
                     const content = external ? $('#js_content') : $('.wp_articlecontent');
                     if (external) {
                         if (new URL(response.url).pathname === '/mp/wappoc_appmsgcaptcha' || (!content.length && $('script[src="https://captcha.gtimg.com/TCaptcha.js"]').length)) {

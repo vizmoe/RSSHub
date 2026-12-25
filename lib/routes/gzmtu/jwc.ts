@@ -4,8 +4,7 @@ import pMap from 'p-map';
 import type { Data, Route } from '@/types';
 import cache from '@/utils/cache';
 import ofetch from '@/utils/ofetch';
-import { parseDate } from '@/utils/parse-date';
-import timezone from '@/utils/timezone';
+import { parseDate } from '@/utils/time';
 
 export const route: Route = {
     path: '/jwc',
@@ -21,30 +20,32 @@ async function handler(): Promise<Data> {
     const response = await ofetch(link);
     const $ = load(response);
 
+    const list = $('.gon_dl a')
+        .toArray()
+        .map((item) => {
+            const $item = $(item);
+            return {
+                title: $item.attr('title')!,
+                link: new URL($item.attr('href')!, link).href,
+                pubDate: parseDate($item.find('.dl_nian').text().slice(1, -1), 'YYYY-MM-DD', 8),
+            };
+        });
+
     const items = await pMap(
-        $('div .center_article_list')
-            .find('td a')
-            .toArray()
-            .map((item) => new URL($(item).attr('href')!, link).href),
-        (itemUrl) =>
-            cache.tryGet(itemUrl, async () => {
-                const response = await ofetch(itemUrl);
+        list,
+        (item) =>
+            cache.tryGet(item.link, async () => {
+                const response = await ofetch(item.link);
                 const $ = load(response);
 
                 $('img, div, span, p, table, td, tr').removeAttr('style');
                 $('style, script').remove();
-                const date = $('#articleInfo')
-                    .text()
-                    .match(/\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2}(?::\d{2})?)?/)?.[0];
-                const pubDate = date ? timezone(parseDate(date), 8) : undefined;
 
                 return {
-                    title: $('h2').text(),
+                    ...item,
                     author: '广州航海学院教务处',
-                    link: itemUrl,
-                    pubDate: pubDate && !Number.isNaN(pubDate.getTime()) ? pubDate : undefined,
-                    description: $('div .body').html(),
-                    guid: itemUrl,
+                    description: $('#vsb_content').html(),
+                    guid: item.link,
                 };
             }),
         { concurrency: 3 }

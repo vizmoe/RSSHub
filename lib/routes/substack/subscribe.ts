@@ -36,7 +36,7 @@ export const route: Route = {
     name: 'Subscription',
     maintainers: ['pseudoyu'],
     handler,
-    description: `Fetches each post from Substack's post API so the feed contains the body available to the requester. Accepts either a publication subdomain or an \`@handle\` profile (resolved to its primary publication). Set SUBSTACK\\_COOKIE on a trusted RSSHub instance to use an authenticated Substack session; paid posts are returned only when that account already has access.`,
+    description: `Fetches each post from Substack's post API so the feed contains the body available to the requester. Accepts either a publication subdomain or an \`@handle\` profile (resolved to its primary publication). Set SUBSTACK_COOKIE on a trusted RSSHub instance to use an authenticated Substack session; paid posts are returned only when that account already has access.`,
 };
 
 async function resolvePublicationSubdomain(user: string, cookie?: string) {

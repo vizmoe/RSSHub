@@ -4,7 +4,7 @@ import InvalidParameterError from '@/errors/types/invalid-parameter';
 import type { DataItem, Route } from '@/types';
 import cache from '@/utils/cache';
 import got from '@/utils/got';
-import { parseDateInTimezone } from '@/utils/parse-date-in-timezone';
+import { parseDate } from '@/utils/time';
 
 const map = new Map([
     ['rm', { name: '热门', channelid: 1760 }],
@@ -18,6 +18,7 @@ const map = new Map([
 const link = 'https://pvp.qq.com/web201706/newsindex.shtml';
 const apiUrl = 'https://apps.game.qq.com/wmp/v3.1/?p0=18&p1=searchNewsKeywordsList&order=sIdxTime&r0=cors&type=iTarget&source=app_news_search&pagesize=12&page=1&id=';
 const pageUrl = 'https://pvp.qq.com/web201706/newsdetail.shtml?tid=';
+
 interface NewsItem {
     iNewsId: string;
     sTitle: string;
@@ -31,6 +32,7 @@ const getPage = async (id: number, typeName: string): Promise<NewsItem[]> => {
             Referer: link,
         },
     });
+
     const items: Array<Omit<NewsItem, 'typeName'>> = response.data.msg.result;
     return items.map((item) => ({ ...item, typeName }));
 };
@@ -40,13 +42,15 @@ const renderItem = async (item: NewsItem): Promise<DataItem> => {
         return JSON.parse(response.data.match(/(?<=var searchObj=).*(?<!;)/g)).msg.sContent;
     });
     const publishedAt = item.sTargetIdxTime || item.sIdxTime;
+
     return {
         title: `【${item.typeName}】` + item.sTitle,
         link: pageUrl + item.iNewsId,
-        pubDate: publishedAt ? parseDateInTimezone(publishedAt, 8) : undefined,
+        pubDate: publishedAt ? parseDate(publishedAt, 8) : undefined,
         description,
     };
 };
+
 export const route: Route = {
     path: '/pvp/newsindex/:type',
     categories: ['game'],
@@ -67,6 +71,7 @@ export const route: Route = {
 | ---- | ---- | ---- | ---- | ---- | ---- | ---- |
 | all  | rm   | xw   | gg   | hd   | ss   | yh   |`,
 };
+
 async function handler(ctx) {
     const type = ctx.req.param('type');
     const selected = map.get(type);

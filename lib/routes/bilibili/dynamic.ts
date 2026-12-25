@@ -7,10 +7,9 @@ import { ViewType } from '@/types';
 import { extractBilibiliOpusImages, extractBilibiliOpusImagesFromHtml, normalizeBilibiliImageUrl, renderBilibiliImages } from '@/utils/bilibili-opus';
 import cache from '@/utils/cache';
 import got from '@/utils/got';
-import { parseDuration } from '@/utils/helpers';
 import logger from '@/utils/logger';
-import { parseDate } from '@/utils/parse-date';
 import { fallback, queryToBoolean } from '@/utils/readable-social';
+import { parseDate, parseDuration } from '@/utils/time';
 
 import type { BilibiliWebDynamicResponse, Item2, Modules, Orig } from './api-interface';
 import cacheIn from './cache';

@@ -4,7 +4,7 @@ import pMap from 'p-map';
 import type { Route } from '@/types';
 import cache from '@/utils/cache';
 import got from '@/utils/got';
-import { parseDate } from '@/utils/parse-date';
+import { parseDate } from '@/utils/time';
 
 import { getPageItemAndDate } from './utils/index';
 
@@ -69,6 +69,7 @@ async function handler(ctx) {
             const $item = $(item);
             const link = new URL($item.find('td:nth-child(2) > a').attr('href')!, baseUrl).href;
             const title = $item.find('td:nth-child(2) > a').text() || '无标题';
+
             const category = urls[types].title;
             const description = await cache.tryGet(`jsu:cxzx:${link}`, () =>
                 getPageItemAndDate(

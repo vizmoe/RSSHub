@@ -4,11 +4,10 @@ import iconv from 'iconv-lite';
 import type { DataItem, Language, Route } from '@/types';
 import cache from '@/utils/cache';
 import got from '@/utils/got';
-import { parseDate } from '@/utils/parse-date';
 import { getRouteLimit } from '@/utils/route-limit';
-import timezone from '@/utils/timezone';
+import { parseDate, parseRelativeDate } from '@/utils/time';
 
-export const handler = async (ctx) => {
+const handler = async (ctx) => {
     const { original = 'false' } = ctx.req.param();
     const limit = getRouteLimit(ctx, 15);
 
@@ -23,7 +22,7 @@ export const handler = async (ctx) => {
 
     const language = $('html').prop('lang') as Language;
 
-    let items = $('div.new_list_c')
+    let items = $('div.roll-item')
         .slice(0, limit)
         .toArray()
         .map((item): DataItem => {
@@ -31,9 +30,9 @@ export const handler = async (ctx) => {
 
             return {
                 title: $item.find('h6 a').text(),
-                pubDate: timezone(parseDate($item.find('div.new_list_time').text(), ['HH:mm', 'M/D']), 8),
+                pubDate: parseRelativeDate($item.find('div.roll-time').text()),
                 link: new URL($item.find('h6 a').prop('href')!, rootUrl).href,
-                author: $item.find('div.new_list_author').text().trim(),
+                author: $item.find('div.roll-author').text().trim(),
                 language,
             };
         });
@@ -53,7 +52,7 @@ export const handler = async (ctx) => {
                 item.title = title;
                 item.description = description;
                 const publishedTime = $$('div.r_time, div.article_top > div.time').first().text();
-                item.pubDate = publishedTime ? timezone(parseDate(publishedTime, 'YYYY/M/D HH:mm'), 8) : undefined;
+                item.pubDate = parseDate(publishedTime, 'YYYY/M/D HH:mm', 8);
                 item.author = $$('div.author, div.article_author').first().text().trim();
                 item.content = {
                     html: description,
@@ -66,7 +65,7 @@ export const handler = async (ctx) => {
         )
     );
 
-    const image = new URL($('div.top2-1 a img').prop('src')!, rootUrl).href;
+    const image = new URL($('div.foot-1 img').prop('src')!, rootUrl).href;
 
     return {
         title: $('title').text(),
@@ -74,7 +73,6 @@ export const handler = async (ctx) => {
         link: currentUrl,
         item: items,
         image,
-        author: $('p.top1-1-1 a').first().text(),
         language,
     };
 };

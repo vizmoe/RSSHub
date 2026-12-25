@@ -35,10 +35,11 @@ export const route: Route = {
 };
 
 async function handler() {
-    const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Shanghai' });
+    const today = Temporal.Now.plainDateISO('Asia/Shanghai').toString();
     const response = await ofetch(`${rootUrl}/f/recruitmentFair/ajax_calendar_list`, {
         query: { time: today.slice(0, 7) },
     });
+
     if (response.state !== 1) {
         throw new Error(`The employment website returned an error: ${response.msg}`);
     }

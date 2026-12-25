@@ -63,10 +63,11 @@ async function handler(ctx) {
             ...(await cache.tryGet(item.link + ':content', async () => {
                 const response = await got(item.link);
                 const $ = load(response.data);
+
                 const authorMatch = $('.arti_metas')
                     .text()
                     .match(/发布者：(.*)发布时间/);
-                return { author: authorMatch ? authorMatch[1].trim() : undefined, description: $('.entry').html() };
+                return { author: authorMatch?.[1], description: $('.entry').html() };
             })),
         }),
         { concurrency: 3 }

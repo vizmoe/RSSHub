@@ -4,7 +4,7 @@ import pMap from 'p-map';
 import type { DataItem, Route } from '@/types';
 import cache from '@/utils/cache';
 import got from '@/utils/got';
-import { parseDate } from '@/utils/parse-date';
+import { parseDate } from '@/utils/time';
 
 const eecsMap = new Map([
     [0, 'tzgg.htm'],
@@ -43,7 +43,7 @@ async function handler(ctx) {
             return {
                 title: $item.find('.tit').text(),
                 link: new URL($item.attr('href')!, listUrl).href,
-                pubDate: $item.find('.date .mon').text() && $item.find('.date .day').text() ? parseDate(`${$item.find('.date .mon').text()}-${$item.find('.date .day').text()}T00:00:00Z`) : undefined,
+                pubDate: parseDate(`${$item.find('.date .mon').text()}-${$item.find('.date .day').text()}T00:00:00Z`),
             };
         });
 
@@ -51,11 +51,11 @@ async function handler(ctx) {
         items,
         async (item) => ({
             ...item,
-            ...(await cache.tryGet(`pku:eecs:detail:v2:${item.link}`, async () => {
+            ...(await cache.tryGet(`pku:eecs:detail:v3:${item.link}`, async () => {
                 const detail = await got(item.link);
                 const $ = load(detail.data);
 
-                const content = $('.Section1');
+                const content = $('.v_news_content');
                 content.find('[style]').removeAttr('style');
 
                 return { description: content.html() };

@@ -7,7 +7,7 @@ import type { Route } from '@/types';
 import { ViewType } from '@/types';
 import cache from '@/utils/cache';
 import ofetch from '@/utils/ofetch';
-import { parseDate } from '@/utils/parse-date';
+import { parseDate } from '@/utils/time';
 
 import { getAppreciatedQuery, getProfileProjectsAndSelectionsQuery, getProjectPageQuery } from './queries';
 
@@ -42,12 +42,12 @@ export const route: Route = {
 };
 
 const getUserProfile = (profile, user) =>
-    cache.tryGet<{ displayName: string; id: string; link: string; image?: string }>(`behance:profile:${user}`, () =>
+    cache.tryGet<{ displayName: string; id: string; link: string; image: string }>(`behance:profile:${user}`, () =>
         Promise.resolve({
             displayName: profile.displayName,
             id: profile.id,
             link: profile.url,
-            image: profile.images?.size_50?.url?.replace('/user/50/', '/user/source/'),
+            image: profile.images.size_50.url.replace('/user/50/', '/user/source/'),
         })
     );
 
@@ -115,7 +115,10 @@ async function handler(ctx) {
 
     const uuid = crypto.randomUUID();
     const headers = {
-        Cookie: `gk_suid=${Math.random().toString().slice(2, 10)}, gki=; originalReferrer=; bcp=${uuid}`,
+        Cookie: `gk_suid=${String(Math.random()).slice(2, 10)}, gki=; originalReferrer=; bcp=${uuid}`,
+        'Sec-Fetch-Dest': 'empty',
+        'Sec-Fetch-Mode': 'cors',
+        'Sec-Fetch-Site': 'same-origin',
         'X-BCP': uuid,
         'X-Requested-With': 'XMLHttpRequest',
     };
@@ -140,7 +143,7 @@ async function handler(ctx) {
         image: item.covers.size_202.url.replace('/202/', '/source/'),
         pubDate: item.publishedOn ? parseDate(item.publishedOn, 'X') : undefined,
         category: item.fields?.map((field) => field.label.toLowerCase()),
-        projectId: item.id,
+        projectOid: item.oid,
     }));
 
     const profile = await getUserProfile(response.data.user, user);
@@ -154,7 +157,7 @@ async function handler(ctx) {
                     body: {
                         query: getProjectPageQuery,
                         variables: {
-                            projectId: item.projectId,
+                            projectOid: item.projectOid,
                         },
                     },
                 });

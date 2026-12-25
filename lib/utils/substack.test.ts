@@ -50,7 +50,7 @@ describe('Substack utilities', () => {
             category: ['Markets'],
             image: 'https://example.com/cover.jpg',
         });
-        expect(item.pubDate).toEqual(new Date('2026-07-17T12:00:00.000Z'));
+        expect(item.pubDate).toEqual(Temporal.Instant.from('2026-07-17T12:00:00.000Z'));
     });
 
     it('keeps the feed body when post detail is unavailable', () => {
@@ -123,7 +123,7 @@ describe('Substack utilities', () => {
                 },
             ],
         });
-        expect(item.pubDate).toEqual(new Date('2026-07-16T19:41:28.774Z'));
+        expect(item.pubDate).toEqual(Temporal.Instant.from('2026-07-16T19:41:28.774Z'));
     });
 
     it('escapes a plain-text Note fallback', () => {
@@ -281,13 +281,13 @@ describe('Substack utilities', () => {
 
     it('merges posts and notes newest-first, deduplicates by guid/link, and keeps undated items last', () => {
         const posts = [
-            { title: 'Older Post', link: 'https://example.substack.com/p/older', guid: 'https://example.substack.com/p/older', pubDate: new Date('2026-12-10T10:00:00.000Z') },
-            { title: 'Shared Full Post', link: 'https://example.substack.com/p/shared', guid: 'shared-guid', description: '<p>Full text</p>', pubDate: new Date('2026-12-15T10:00:00.000Z') },
+            { title: 'Older Post', link: 'https://example.substack.com/p/older', guid: 'https://example.substack.com/p/older', pubDate: Temporal.Instant.from('2026-12-10T10:00:00.000Z') },
+            { title: 'Shared Full Post', link: 'https://example.substack.com/p/shared', guid: 'shared-guid', description: '<p>Full text</p>', pubDate: Temporal.Instant.from('2026-12-15T10:00:00.000Z') },
             { title: 'Undated Post', link: 'https://example.substack.com/p/undated', guid: 'https://example.substack.com/p/undated' },
         ];
         const notes = [
-            { title: 'Newest Note', link: 'https://substack.com/@writer/note/c-2', guid: 'https://substack.com/@writer/note/c-2', pubDate: new Date('2026-12-18T10:00:00.000Z') },
-            { title: 'Duplicate Guid Note', link: 'https://substack.com/@writer/note/c-dup', guid: 'shared-guid', description: '<p>Duplicate</p>', pubDate: new Date('2026-12-19T10:00:00.000Z') },
+            { title: 'Newest Note', link: 'https://substack.com/@writer/note/c-2', guid: 'https://substack.com/@writer/note/c-2', pubDate: Temporal.Instant.from('2026-12-18T10:00:00.000Z') },
+            { title: 'Duplicate Guid Note', link: 'https://substack.com/@writer/note/c-dup', guid: 'shared-guid', description: '<p>Duplicate</p>', pubDate: Temporal.Instant.from('2026-12-19T10:00:00.000Z') },
             { title: 'Middle Note', link: 'https://substack.com/@writer/note/c-1', guid: 'https://substack.com/@writer/note/c-1', pubDate: '2026-12-12T10:00:00.000Z' },
         ];
 

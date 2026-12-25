@@ -5,8 +5,7 @@ import pMap from 'p-map';
 import type { Route } from '@/types';
 import cache from '@/utils/cache';
 import got from '@/utils/got';
-import { parseDate } from '@/utils/parse-date';
-import timezone from '@/utils/timezone';
+import { parseDate } from '@/utils/time';
 
 type ArticleSummary = {
     title: string;
@@ -46,6 +45,7 @@ async function handler(ctx) {
     const name = await getLinkName(link);
     const rootUrl = 'https://udn.com';
     const response = await got(`${rootUrl}/api/more?page=1&channelId=1&cate_id=${id}&type=breaknews`);
+
     const list: ArticleSummary[] = response.data.lists;
 
     const items = await pMap(
@@ -111,12 +111,10 @@ async function handler(ctx) {
                 };
             });
 
-            const date = item.time?.date;
-            const pubDate = date ? parseDate(date, 'YYYY-MM-DD HH:mm', true) : undefined;
             return {
                 ...details,
                 title: item.title,
-                pubDate: pubDate && !Number.isNaN(pubDate.getTime()) ? timezone(pubDate, 8) : undefined,
+                pubDate: parseDate(item.time.date, 'YYYY-MM-DD HH:mm', 8),
                 link,
             };
         },

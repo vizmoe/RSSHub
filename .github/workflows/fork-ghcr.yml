@@ -82,7 +82,7 @@ jobs:
                   lib/utils/substack.test.ts
                   lib/utils/readable-social.test.ts
                   lib/utils/rss-parser.test.ts
-                  lib/utils/parse-date.test.ts
+                  lib/utils/time/parse-date.test.ts
                   lib/utils/cache/index.test.ts
                   lib/registry.test.ts
                   lib/config.test.ts

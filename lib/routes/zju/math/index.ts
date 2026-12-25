@@ -5,14 +5,15 @@ import pMap from 'p-map';
 import type { DataItem, Route } from '@/types';
 import cache from '@/utils/cache';
 import got from '@/utils/got';
-import { parseDate } from '@/utils/parse-date';
-import timezone from '@/utils/timezone';
+import { parseDate } from '@/utils/time';
 
 const base = 'http://www.math.zju.edu.cn/';
+
 type NewsItem = {
     item: DataItem;
     intranetOnly: boolean;
 };
+
 const categoryMap = new Map([
     [0, { id: 'zytz/list.htm', title: '浙江大学数学科学院-重要通知' }],
     [1, { id: 'bkstz/list.htm', title: '浙江大学数学科学院-本科生' }],
@@ -22,12 +23,15 @@ const categoryMap = new Map([
     [5, { id: '38069/list.htm', title: '浙江大学数学科学院-人事' }],
     [6, { id: 'gs/list.htm', title: '浙江大学数学科学院-公示' }],
 ]);
+
 async function fetchNewsItemsByCategory(categoryId: string): Promise<NewsItem[]> {
     const response = await got({
         method: 'get',
         url: new URL(categoryId, base).href,
     });
+
     const $ = load(response.data);
+
     return $('.news_list #wp_news_w12 li')
         .toArray()
         .map((item): NewsItem | null => {
@@ -39,23 +43,27 @@ async function fetchNewsItemsByCategory(categoryId: string): Promise<NewsItem[]>
             const intranetOnly = titleNode.find('img[src="/_images/news/icon/unopen.gif"]').length > 0;
             const title = titleNode.text() || element.find('a[href]').attr('title');
             const dateText = `${element.find('.date .y').text()}-${element.find('.date .d').text()}`;
+
             // If the title or link is missing, we skip this item as it is likely not a valid news entry.
             if (!(title && link)) {
                 return null;
             }
+
             return {
                 item: {
                     title,
                     link: new URL(link, base).href,
-                    pubDate: timezone(parseDate(dateText), 8),
+                    pubDate: parseDate(dateText, 8),
                 },
                 intranetOnly,
             };
         })
         .filter((entry) => entry !== null);
 }
+
 async function enrichNewsItemWithDetails(item: NewsItem, refererUrl: string): Promise<DataItem> {
     const dataItem = item.item;
+
     if (item.intranetOnly || !dataItem.link) {
         return dataItem;
     }
@@ -66,11 +74,13 @@ async function enrichNewsItemWithDetails(item: NewsItem, refererUrl: string): Pr
                 url: dataItem.link,
                 headers: { Referer: refererUrl },
             });
+
             const $ = load(response.data);
             const article = $('.wp_articlecontent');
             if (!article.length) {
                 throw new Error('Article content is unavailable; the source may require a campus connection or login.');
             }
+
             const [, author, pubDate] =
                 $('.item_info')
                     .text()
@@ -78,7 +88,7 @@ async function enrichNewsItemWithDetails(item: NewsItem, refererUrl: string): Pr
             return {
                 description: article.html(),
                 author,
-                ...(pubDate && { pubDate: timezone(parseDate(pubDate), 8) }),
+                ...(pubDate && { pubDate: parseDate(pubDate, 8) }),
             };
         });
         return { ...dataItem, ...details };
@@ -86,6 +96,7 @@ async function enrichNewsItemWithDetails(item: NewsItem, refererUrl: string): Pr
         return dataItem;
     }
 }
+
 export const route: Route = {
     path: '/math/:type',
     categories: ['university'],
@@ -107,16 +118,20 @@ export const route: Route = {
     handler,
     url: 'www.math.zju.edu.cn',
 };
+
 async function handler(ctx: Context) {
     const type = Math.trunc(Number(ctx.req.param('type')));
     const categoryInfo = categoryMap.get(type);
+
     if (!categoryInfo) {
         const validTypes = categoryMap.keys().toArray().join(', ');
         throw new Error(`Invalid type: ${type}. Valid types are: ${validTypes}`);
     }
+
     const categoryUrl = new URL(categoryInfo.id, base).href;
     const newsItems = await fetchNewsItemsByCategory(categoryInfo.id);
     const items = await pMap(newsItems, (item) => enrichNewsItemWithDetails(item, categoryUrl), { concurrency: 3 });
+
     return {
         title: categoryInfo.title,
         link: categoryUrl,

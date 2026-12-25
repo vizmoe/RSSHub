@@ -2,9 +2,8 @@ import { renderToString } from 'hono/jsx/dom/server';
 
 import type { Language, Route } from '@/types';
 import cache from '@/utils/cache';
-import { parseDate } from '@/utils/parse-date';
 import { getRouteLimit } from '@/utils/route-limit';
-import timezone from '@/utils/timezone';
+import { parseDate } from '@/utils/time';
 
 import { apiHost, decrypt, getBook, getChapter, getChapters, getImgEncrypted, getImgKey, getRealKey, getUuid } from './utils';
 
@@ -55,6 +54,7 @@ async function handler(ctx) {
                         const {
                             data: { data },
                         } = await getChapter(c.id, uuid);
+
                         return data.chapter;
                     });
 
@@ -65,6 +65,7 @@ async function handler(ctx) {
                                     const { data: imgKey } = await getImgKey(p.id, uuid);
                                     const realKey = getRealKey(imgKey.data.key);
                                     const encrypted = await getImgEncrypted(p.id, quality);
+
                                     return decrypt(encrypted, realKey);
                                 })
                             )
@@ -75,8 +76,8 @@ async function handler(ctx) {
                 return {
                     title: [c.vol_name, c.name].filter(Boolean).join(' - '),
                     description: renderChapterDescription(pages, c.image1),
-                    pubDate: c.online_at ? timezone(parseDate(c.online_at), 8) : undefined,
-                    updated: c.updated_at ? timezone(parseDate(c.updated_at), 8) : undefined,
+                    pubDate: parseDate(c.online_at, 8),
+                    updated: parseDate(c.updated_at, 8),
                     link: `https://www.creative-comic.tw/reader_comic/${c.id}`,
                     author: book.author.map((author) => author.name).join(', '),
                     category: book.tags.map((tag) => tag.name),

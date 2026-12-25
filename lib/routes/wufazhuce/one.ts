@@ -1,14 +1,15 @@
-import { type CheerioAPI, load } from 'cheerio';
+import type { CheerioAPI } from 'cheerio';
+import { load } from 'cheerio';
 import pMap from 'p-map';
 
 import type { Data, DataItem, Route } from '@/types';
 import cache from '@/utils/cache';
 import got from '@/utils/got';
-import { parseDate } from '@/utils/parse-date';
-import timezone from '@/utils/timezone';
+import { parseDateStrict } from '@/utils/time';
 
 const apiUrl = 'https://wufazhuce.com/';
 const NAME = '「ONE · 一个」';
+
 export const route: Route = {
     path: '/one',
     categories: ['new-media'],
@@ -50,13 +51,12 @@ function extractMainContent($: CheerioAPI) {
         .join('');
 }
 function parsePhotoDate($: CheerioAPI) {
-    const day = $('.one-pubdate .dom').text().trim();
-    const month = $('.one-pubdate .may').text().trim();
-    if (!/^(?:[1-9]|[12]\d|3[01])$/.test(day) || !/^(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4}$/.test(month)) {
+    const day = $('.one-pubdate .dom').text();
+    const month = $('.one-pubdate .may').text();
+    if (!day) {
         return;
     }
-    const date = timezone(parseDate(`${day} ${month}`, 'D MMM YYYY', true), 8);
-    return Number.isNaN(date.getTime()) ? undefined : date;
+    return parseDateStrict(`${day} ${month}`, 'D MMM YYYY', 8);
 }
 async function handler(): Promise<Data> {
     const resp = await got(apiUrl);
@@ -96,6 +96,7 @@ async function handler(): Promise<Data> {
                 };
             }),
     ];
+
     // Fetch and cache the complete item content.
     items = await pMap(
         items,
@@ -119,6 +120,7 @@ async function handler(): Promise<Data> {
         }),
         { concurrency: 3 }
     );
+
     // Build the feed.
     return {
         title: NAME,

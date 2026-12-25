@@ -1,10 +1,10 @@
-import { type CheerioAPI, load } from 'cheerio';
-import { renderToString } from 'hono/jsx/dom/server';
+import { load } from 'cheerio';
 
 import { config } from '@/config';
+import { renderYoutube } from '@/routes/youtube/utils';
 import cache from '@/utils/cache';
 import got from '@/utils/got';
-import { parseDate } from '@/utils/parse-date';
+import { parseDate } from '@/utils/time';
 
 const regionConfig = {
     hk: {
@@ -37,6 +37,7 @@ const regionConfig = {
         },
     },
 };
+
 const getArchive = async (region, limit, tags?: string[], providerId?) => {
     const { spaceId, lang } = regionConfig[region];
     const params = new URLSearchParams({
@@ -59,9 +60,11 @@ const getArchive = async (region, limit, tags?: string[], providerId?) => {
             params.append('tag', tag);
         }
     }
+
     const { data: response } = await got(`https://tw-gw-news.media.yahoo.com/api/v1/gql/saved_query?${params.toString()}`);
     return response.data.stream.contents;
 };
+
 const getList = async (region, listId) => {
     const { data: response } = await got(`https://${region}.news.yahoo.com/_td-news/api/resource/StreamService;category=LISTID%3A${listId};useNCP=true`);
     return response;
@@ -74,6 +77,7 @@ const getProviderList = async (region) => {
         link: new URL(`${provider.key}--所有類別/archive`, `https://${region}.news.yahoo.com`).href,
     }));
 };
+
 const findStoresObject = (node) => {
     if (!(node instanceof Object)) {
         return null;
@@ -90,19 +94,26 @@ const findStoresObject = (node) => {
     }
     return null;
 };
+
 const getStores = (region) =>
     cache.tryGet(`yahoo:${region}:stores`, async () => {
         const { data: response } = await got(`https://${region}.news.yahoo.com/archive`);
         const $ = load(response);
+
         const script = $('script:contains("pageBenjiConfig")').text();
-        const rscText = script.match(/self\.__next_f\.push\(\[1,"\d:(.*)"\]\)/)?.[1];
-        const rscData = JSON.parse(JSON.parse(`"${rscText}"`));
+        const rscText = script.match(/self\.__next_f\.push\(\[1,(".*")\]\)/)?.[1] ?? '""';
+        const row = JSON.parse(rscText)
+            .split('\n')
+            .find((line) => line.includes('"breakingNews"'));
+        const rscData = row && JSON.parse(row.slice(row.indexOf(':') + 1));
         const stores = findStoresObject(rscData);
         if (!stores) {
             throw new Error(`Unable to locate stores data for region ${region}`);
         }
+
         return stores;
     });
+
 const parseList = (region, response) =>
     response.map((item) => ({
         title: item.title,
@@ -111,32 +122,6 @@ const parseList = (region, response) =>
         pubDate: item.published_at ? parseDate(item.published_at, 'X') : item.pubDate ? parseDate(item.pubDate) : undefined,
         author: item.provider_name ?? item.provider?.displayName ?? item.publisher,
     }));
-function getStructuredData(content: CheerioAPI) {
-    return content('script[type="application/ld+json"]')
-        .toArray()
-        .flatMap((element) => {
-            try {
-                const data = JSON.parse(content(element).text());
-                const entries = Array.isArray(data) ? data : [data];
-                return entries.flatMap((entry) => (entry && typeof entry === 'object' ? [entry, ...(Array.isArray(entry['@graph']) ? entry['@graph'] : [])] : []));
-            } catch {
-                return [];
-            }
-        })
-        .filter((entry) => entry && typeof entry === 'object');
-}
-function parseArticleDate(value?: string) {
-    if (typeof value !== 'string' || !value) {
-        return;
-    }
-    const date = parseDate(value);
-    return Number.isFinite(date.getTime()) ? date : undefined;
-}
-function parseArticleImage(value?: string) {
-    if (typeof value === 'string' && URL.canParse(value) && ['http:', 'https:'].includes(new URL(value).protocol)) {
-        return value;
-    }
-}
 function getYoutubeVideoId(value: string | undefined) {
     if (!value || !URL.canParse(value)) {
         return;
@@ -161,21 +146,25 @@ async function fetchItem(link: string) {
         },
     });
     const $ = load(response);
-    const ldJson = getStructuredData($).find((entry) => entry['@type'] === 'NewsArticle') ?? {};
+    const ldJson = JSON.parse($('script[type="application/ld+json"]:contains(\'"@type":"NewsArticle"\')').text() || '{}');
     const author = ldJson.author?.name;
     const body = $('.atoms').length ? $('.atoms') : $('.article-detail').length ? $('.article-detail') : $('.bodyItems-wrapper');
+
     body.find('noscript, .recommendation-contents, .text-gandalf, [id^="sda-inbody-"], [data-testid="inarticle-ad"]').remove();
     // remove padding
     body.find('.caas-figure-with-pb, .caas-img-container').each((_, ele) => {
         const $ele = $(ele);
         $ele.removeAttr('style');
     });
+
     body.find('img').each((_, ele) => {
         const $ele = $(ele);
         let dataSrc = $ele.attr('data-src');
+
         if (!dataSrc) {
             return;
         }
+
         const match = dataSrc.match(/.*--\/.*--\/(.*)/);
         if (match?.[1]) {
             dataSrc = match?.[1];
@@ -189,47 +178,34 @@ async function fetchItem(link: string) {
         if ($ele.data('type') !== 'youtube') {
             return;
         }
+
         const videoId = getYoutubeVideoId($ele.find('blockquote').attr('data-src'));
         if (!videoId) {
             return;
         }
-        $ele.replaceWith(
-            renderToString(
-                <iframe
-                    width="560"
-                    height="315"
-                    src={`https://www.youtube-nocookie.com/embed/${videoId}`}
-                    frameborder="0"
-                    allow="encrypted-media; picture-in-picture; web-share"
-                    allowfullscreen
-                    referrerpolicy="strict-origin-when-cross-origin"
-                ></iframe>
-            )
-        );
+        $ele.replaceWith(renderYoutube(true, videoId));
     });
+
     return {
         description: body
             .toArray()
             .map((ele) => $(ele).html())
             .join(''),
         author,
-        image: parseArticleImage(ldJson.image?.url),
-        category:
-            typeof ldJson.articleSection === 'string' && ldJson.articleSection
-                ? [ldJson.articleSection, ...(Array.isArray(ldJson.keywords) ? ldJson.keywords : typeof ldJson.keywords === 'string' ? [ldJson.keywords] : [])]
-                : ldJson.keywords,
-        pubDate: parseArticleDate(ldJson.datePublished),
-        updated: parseArticleDate(ldJson.dateModified),
+        image: ldJson.image?.url,
+        category: ldJson.articleSection ? [ldJson.articleSection, ...(ldJson.keywords ?? [])] : ldJson.keywords,
+        pubDate: ldJson.datePublished ? parseDate(ldJson.datePublished) : undefined,
+        updated: ldJson.dateModified ? parseDate(ldJson.dateModified) : undefined,
     };
 }
 const parseItem = async (item) => {
     const details = await cache.tryGet(`yahoo:news:article:v5:${item.link}`, () => fetchItem(item.link));
     return {
         ...item,
-        description: details.description ?? item.description,
+        description: details.description,
         author: details.author ?? item.author,
-        image: details.image ?? item.image,
-        category: details.category ?? item.category,
+        image: details.image,
+        category: details.category,
         pubDate: details.pubDate ?? item.pubDate,
         updated: details.updated ?? item.updated,
     };

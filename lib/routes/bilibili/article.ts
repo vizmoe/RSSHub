@@ -1,12 +1,12 @@
 import { config } from '@/config';
+import CaptchaError from '@/errors/types/captcha';
 import ConfigNotFoundError from '@/errors/types/config-not-found';
 import type { Route } from '@/types';
 import { buildBilibiliArticleFeedItem, parseBilibiliArticlePage } from '@/utils/bilibili-article';
 import { parseBilibiliOpusArticle } from '@/utils/bilibili-opus';
 import cacheGeneral from '@/utils/cache';
 import got from '@/utils/got';
-import { parseDate } from '@/utils/parse-date';
-import timezone from '@/utils/timezone';
+import { parseDate } from '@/utils/time';
 
 import cache from './cache';
 
@@ -85,7 +85,12 @@ async function handler(ctx) {
 
     const resolvedItems = await Promise.all(
         data.items.map(async (item) => {
-            const link = item.jump_url.startsWith('//') ? `https:${item.jump_url}` : item.jump_url;
+            const url = new URL(item.jump_url, 'https://www.bilibili.com');
+            // only send the cookie to bilibili.com hosts
+            if (url.protocol !== 'https:' || (url.hostname !== 'bilibili.com' && !url.hostname.endsWith('.bilibili.com'))) {
+                return;
+            }
+            const link = url.href;
             let article = {};
 
             try {
@@ -105,6 +110,9 @@ async function handler(ctx) {
                         url: link,
                         headers,
                     });
+                    if ((page.data as string).includes('window._riskdata_')) {
+                        throw new CaptchaError('遇到源站风控校验，请稍后再试');
+                    }
                     const pageArticle = parseBilibiliArticlePage(page.data as string);
                     if (!pageArticle.description) {
                         throw new Error(`Bilibili article body is unavailable: ${link}`);
@@ -129,7 +137,7 @@ async function handler(ctx) {
 
             return {
                 ...feedItem,
-                pubDate: feedItem.pubDate ? (typeof feedItem.pubDate === 'number' ? parseDate(feedItem.pubDate, 'X') : timezone(parseDate(feedItem.pubDate, 'YYYY年MM月DD日 HH:mm'), 8)) : undefined,
+                pubDate: feedItem.pubDate ? (typeof feedItem.pubDate === 'number' ? parseDate(feedItem.pubDate, 'X') : parseDate(feedItem.pubDate, 'YYYY年MM月DD日 HH:mm', 8)) : undefined,
             };
         })
     );

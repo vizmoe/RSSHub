@@ -4,7 +4,7 @@ import InvalidParameterError from '@/errors/types/invalid-parameter';
 import type { Route } from '@/types';
 import cache from '@/utils/cache';
 import got from '@/utils/got';
-import { parseDate } from '@/utils/parse-date';
+import { parseDate } from '@/utils/time';
 
 import { rewriteSspaiImages } from './utils';
 
@@ -71,11 +71,13 @@ async function handler(ctx) {
             const link = `https://sspai.com/api/v1/article/info/get?id=${item.id}&view=second&support_webp=true`;
             let description = '';
 
-            const key = `sspai:author:body:v2:${item.id}`;
+            const key = `sspai:author:body:v3:${item.id}`;
             const resolvedValue1 = await cache.tryGet(key, async () => {
                 const response = await got(link);
                 // description = response.data.data.body;
-                const articleData = response.data.data;
+                // member-only articles come back with nothing but a slug for the member API
+                const { slug } = response.data.data;
+                const articleData = slug ? (await got(`https://sspai.com/api/v1/member/article/single/info/get?slug=${slug}&view=second&support_webp=true`)).data.data : response.data.data;
                 const banner = articleData.promote_image;
                 if (banner) {
                     description = `<img src="${banner}" alt="Article Cover Image" style="display: block; margin: 0 auto;"><br>`;

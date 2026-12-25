@@ -45,6 +45,7 @@ async function handler(ctx) {
         const response = await got(`https://api.bilibili.com/x/web-interface/view?${query}`, {
             headers: { Referer: link },
         });
+
         respdata = response.data.data;
     } catch (error) {
         if (!(error instanceof FetchError) || error.response?.status !== 412) {
@@ -53,7 +54,7 @@ async function handler(ctx) {
         const response = await got(`https://api.bilibili.com/x/player/pagelist?${query}`, {
             headers: { Referer: link },
         });
-        if (response.data.code !== 0 || !Array.isArray(response.data.data)) {
+        if (response.data.code !== 0) {
             throw new Error(`Bilibili page list request failed: code = ${response.data.code}, message = ${response.data.message}`, { cause: error });
         }
         respdata = { title: bvid || `av${aid}`, aid, bvid, pages: response.data.data };

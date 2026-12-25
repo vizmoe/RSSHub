@@ -1,7 +1,7 @@
 import { encodeXML } from 'entities';
 
 import type { DataItem } from '@/types';
-import { parseDate } from '@/utils/parse-date';
+import { parseDate, toInstant } from '@/utils/time';
 import { isValidHost } from '@/utils/valid-host';
 
 const SUBSTACK_HANDLE_REGEX = /^\w(?:[\w.-]{0,62}\w)?$/;
@@ -288,8 +288,8 @@ function getSubstackTimestamp(value?: DataItem['pubDate']): number {
         return -Infinity;
     }
 
-    const timestamp = value instanceof Date ? value.getTime() : new Date(value).getTime();
-    return Number.isFinite(timestamp) ? timestamp : -Infinity;
+    const instant = toInstant(value);
+    return instant ? instant.epochMilliseconds : -Infinity;
 }
 
 export function getSubstackPostSlug(link?: string) {

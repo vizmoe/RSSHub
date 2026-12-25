@@ -6,9 +6,9 @@ import type { DataItem, Route } from '@/types';
 import { ViewType } from '@/types';
 import cache from '@/utils/cache';
 import got from '@/utils/got';
-import { parseDate } from '@/utils/parse-date';
 import { getRouteLimit } from '@/utils/route-limit';
-import timezone from '@/utils/timezone';
+import { parseDate } from '@/utils/time';
+import wait from '@/utils/wait';
 
 export const route: Route = {
     path: '/gnn/:category?',
@@ -124,7 +124,8 @@ async function handler(ctx) {
         list,
         async (item) => {
             const details = await cache.tryGet(`${item.link}#article`, async () => {
-                const response = await got.get(item.link);
+                // the site answers 429 after about 50 requests in 10 seconds
+                const [response] = await Promise.all([got.get(item.link), wait(250)]);
                 let component: string;
                 const urlReg = /window\.lazySizesConfig/g;
 
@@ -163,13 +164,13 @@ async function handler(ctx) {
                         component = _$('div.text-paragraph').html() ?? '';
                     }
                 }
-                const pubDate = timezone(parseDate(dateStr, 'YYYY-MM-DD HH:mm:ss'), 8);
+                const pubDate = parseDate(dateStr, 'YYYY-MM-DD HH:mm:ss', 8);
                 component = component.replaceAll(/\b(data-src)\b/g, 'src');
                 return { description: component, author, pubDate };
             });
             return { ...item, ...details };
         },
-        { concurrency: 5 }
+        { concurrency: 1 }
     );
 
     return {

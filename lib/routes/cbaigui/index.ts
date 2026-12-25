@@ -2,8 +2,8 @@ import InvalidParameterError from '@/errors/types/invalid-parameter';
 import type { DataItem, Route } from '@/types';
 import cache from '@/utils/cache';
 import ofetch from '@/utils/ofetch';
-import { parseDate } from '@/utils/parse-date';
 import { getRouteLimit } from '@/utils/route-limit';
+import { parseDate } from '@/utils/time';
 
 import { renderFigure } from './templates/figure';
 import { apiUrl, getFilterId, rootUrl } from './utils';
@@ -37,7 +37,7 @@ interface Monster {
     images?: string[];
     attrs: Array<{ attributes: Array<{ name: string }> }>;
     books: Array<{ name: string }>;
-    literatures?: Array<{ origin: string; translate?: string }>;
+    literatures: Array<{ origin: string; translate: string }>;
 }
 
 interface Article {
@@ -61,7 +61,7 @@ async function getItem(entry: Entry): Promise<DataItem> {
     if (entry.kind === 'monsters') {
         const { data } = await ofetch<{ data: Monster }>(`${apiUrl}/monsters/${entry.id}`);
         const images = [...new Set([data.cover_img, ...(data.images ?? [])].filter((src): src is string => Boolean(src)))];
-        const literature = (data.literatures ?? []).map((item) => `${item.origin}${item.translate ?? ''}`).join('');
+        const literature = data.literatures.map((item) => `${item.origin}${item.translate}`).join('');
         return {
             title: data.name,
             link: entry.link,
@@ -88,6 +88,7 @@ type ApiQuery = { page: number; per_page: number; book_ids?: string; attribute_i
 
 async function handler(ctx) {
     const limit = getRouteLimit(ctx, 50);
+
     const path = ctx.req.param('path') ?? '';
     const query: ApiQuery = { page: 1, per_page: Math.max(limit, 50) };
     let filterName: string | undefined;
@@ -105,13 +106,14 @@ async function handler(ctx) {
         if (!match) {
             throw new InvalidParameterError('Use monster, essays, notice, post-tag/<name> or post-category/<path> to choose a section or classification.');
         }
-        const name = String(match[2]).split('/').pop()!;
+        const name = match[2].split('/').pop()!;
         filterName = name;
         const type = match[2].startsWith('词条/') ? 'books' : 'attributes';
         const filterId = await getFilterId(type, name);
         if (filterId === undefined) {
             throw new InvalidParameterError(`Classification "${filterName}" is no longer available on the source website.`);
         }
+
         query[type === 'books' ? 'book_ids' : 'attribute_ids'] = String(filterId).replace(/^a_/, '');
         kinds = ['monsters'];
         currentUrl = `${rootUrl}/monster`;

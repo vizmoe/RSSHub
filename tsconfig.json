@@ -5,13 +5,15 @@
         "moduleResolution": "bundler",
         "strict": true,
         "jsx": "react-jsx",
-        "jsxImportSource": "hono/jsx",
+        "jsxImportSource": "@/utils/jsx",
         "paths": {
             "@/*": ["./lib/*"]
         },
         "esModuleInterop": true,
+        "allowJs": true,
         "noImplicitAny": false,
         "outDir": "./dist",
+        "tsBuildInfoFile": "./node_modules/.cache/tsconfig.tsbuildinfo",
         "skipLibCheck": true,
         "types": ["node"],
         "noEmit": true,

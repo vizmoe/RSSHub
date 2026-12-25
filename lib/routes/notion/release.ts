@@ -2,7 +2,7 @@ import { load } from 'cheerio';
 
 import type { Route } from '@/types';
 import ofetch from '@/utils/ofetch';
-import { parseDate } from '@/utils/parse-date';
+import { parseDate } from '@/utils/time';
 
 const handler: Route['handler'] = async () => {
     const link = 'https://www.notion.com/releases';
@@ -11,18 +11,21 @@ const handler: Route['handler'] = async () => {
             'Accept-Language': 'en-US',
         },
     });
+
     const $ = load(data);
+
     const item = $('article')
         .filter((_, element) => $(element).find('a[href^="/releases/"] h2').length > 0)
         .slice(0, 6)
         .toArray()
         .map((element) => {
             const release = $(element);
+
             return {
-                title: release.find('h2').first().text(),
-                pubDate: parseDate(release.find('time').first().text()),
-                description: release.find('article').first().html(),
-                link: new URL(release.find('a[href^="/releases/"]').first().attr('href')!, link).href,
+                title: release.find('h2').text(),
+                pubDate: parseDate(release.find('time').text(), 'MMMM D, YYYY'),
+                description: release.find('article').html(),
+                link: new URL(release.find('a[href^="/releases/"]').attr('href')!, link).href,
             };
         });
     return {

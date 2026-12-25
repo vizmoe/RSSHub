@@ -4,8 +4,7 @@ import InvalidParameterError from '@/errors/types/invalid-parameter';
 import type { DataItem, Route } from '@/types';
 import cache from '@/utils/cache';
 import got from '@/utils/got';
-import { parseDate } from '@/utils/parse-date';
-import timezone from '@/utils/timezone';
+import { parseDate } from '@/utils/time';
 import { finishArticleItem } from '@/utils/wechat-mp';
 
 const rootUrl = 'http://job.hrbeu.edu.cn';
@@ -47,14 +46,15 @@ type NewsItem = {
     title: string;
     url: string;
     isExternalLink: boolean;
-    releaseDate?: string;
-    updateDate?: string;
+    releaseDate: string;
+    updateDate: string;
     description?: string;
     publisher?: string;
 };
 
 async function handler(ctx) {
     const id = ctx.req.param('id');
+
     if (!Object.hasOwn(idMap, id)) {
         throw new InvalidParameterError('Invalid id: expected tzgg or rdxw.');
     }
@@ -62,6 +62,7 @@ async function handler(ctx) {
     const { data } = await got.post(`${rootUrl}/f/newsCenter/ajax_thisNewsAndSiblingCategoryList`, {
         form: { categoryId: new URL(link).searchParams.get('id'), pageNo: 1, pageSize: 10 },
     });
+
     if (data.state !== 1) {
         throw new Error(`The employment website returned an error: ${data.msg}`);
     }
@@ -74,8 +75,8 @@ async function handler(ctx) {
                     title: item.title,
                     link: new URL(item.url, rootUrl).href,
                     guid: item.id,
-                    pubDate: item.releaseDate ? timezone(parseDate(item.releaseDate), 8) : undefined,
-                    updated: item.updateDate ? timezone(parseDate(item.updateDate), 8) : undefined,
+                    pubDate: parseDate(item.releaseDate, 8),
+                    updated: parseDate(item.updateDate, 8),
                     author: item.publisher,
                     description: item.description,
                 };
@@ -92,6 +93,7 @@ async function handler(ctx) {
             }),
         { concurrency: 3 }
     );
+
     return {
         title: '就业服务平台-' + idMap[id].name,
         link,

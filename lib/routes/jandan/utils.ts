@@ -1,36 +1,17 @@
-import { load } from 'cheerio';
 import sanitizeHtml from 'sanitize-html';
 
+import InvalidParameterError from '@/errors/types/invalid-parameter';
 import type { DataItem } from '@/types';
-import cache from '@/utils/cache';
 import ofetch from '@/utils/ofetch';
-import { parseDate } from '@/utils/parse-date';
+import { parseDate } from '@/utils/time';
 
-const parseSourceDate = (value?: string) => {
-    if (typeof value !== 'string' || !value || !Number.isFinite(parseDate(value.slice(0, 19), value.length === 10 ? 'YYYY-MM-DD' : 'YYYY-MM-DDTHH:mm:ss', true).getTime())) {
-        return;
-    }
-    const date = parseDate(value);
-    return Number.isFinite(date.getTime()) ? date : undefined;
+// Fixed post IDs of the comment sections, as defined by the site itself
+const sections = {
+    pic: { postId: 26402, title: '无聊图' },
+    treehole: { postId: 102312, title: '树洞' },
+    beauty: { postId: 108629, title: '女装' },
+    ooxx: { postId: 21183, title: '随手拍' },
 };
-
-/**
- * Extract page ID from script tags and title
- */
-const extractPageMeta = (url: string) =>
-    cache.tryGet(`jandan:pageMeta:${url}`, async () => {
-        const response = await ofetch(url);
-
-        const $ = load(response);
-
-        return {
-            pageId:
-                $('script:contains("PAGE")')
-                    .text()
-                    .match(/PAGE\s*=\s*\{\s*id\s*:\s*(\d+)\s*\}/)?.[1] ?? '',
-            title: $('title').text().trim(),
-        };
-    });
 
 /**
  * Handle the top section (热榜)
@@ -52,7 +33,7 @@ export const handleTopSection = async (rootUrl: string, type: string): Promise<{
             break;
     }
 
-    if (response.code !== 0) {
+    if (response.code !== 0 || !response.data) {
         throw new Error(`未能获取热榜数据: ${title}`);
     }
 
@@ -63,7 +44,7 @@ export const handleTopSection = async (rootUrl: string, type: string): Promise<{
             author: item.author,
             title: `${item.author}: ${sanitizeHtml(content, { allowedTags: [], allowedAttributes: {} })}`,
             description: content,
-            pubDate: parseSourceDate(item.date_gmt),
+            pubDate: parseDate(item.date_gmt),
             link: `${rootUrl}/t/${item.id}`,
         };
     });
@@ -76,7 +57,7 @@ export const handleTopSection = async (rootUrl: string, type: string): Promise<{
  */
 export const handleForumSection = async (rootUrl: string): Promise<{ title: string; items: DataItem[]; link: string }> => {
     const title = '煎蛋 - 鱼塘';
-    const currentUrl = `${rootUrl}/new/forum`;
+    const currentUrl = `${rootUrl}/forum`;
 
     const forumId = 112928;
     const apiUrl = `${rootUrl}/api/forum/posts/${forumId}?page=1`;
@@ -89,9 +70,9 @@ export const handleForumSection = async (rootUrl: string): Promise<{ title: stri
     const items = forumData.data.list.map((post): DataItem => ({
         author: post.author_name,
         title: post.title,
-        pubDate: parseSourceDate(post.create_time),
-        updated: parseSourceDate(post.update_time),
-        link: `${rootUrl}/new/forum/topic/${post.post_id}`,
+        pubDate: parseDate(post.create_time),
+        updated: parseDate(post.update_time),
+        link: `${rootUrl}/forum/topic/${post.post_id}`,
         category: post.reply_count > 0 ? [`${post.reply_count}条回复`] : undefined,
     }));
 
@@ -99,33 +80,36 @@ export const handleForumSection = async (rootUrl: string): Promise<{ title: stri
 };
 
 /**
- * Handle other sections (问答, 树洞, 随手拍, 女装, 无聊图)
+ * Handle other sections (树洞, 随手拍, 女装, 无聊图)
  */
 export const handleCommentSection = async (rootUrl: string, category: string): Promise<{ title: string; items: DataItem[] }> => {
-    const currentUrl = `${rootUrl}/${category}`;
+    const section = sections[category];
 
-    const { pageId, title: pageTitle } = await extractPageMeta(currentUrl);
-    const title = pageTitle || `煎蛋 - ${category}`;
-
-    if (!pageId) {
-        throw new Error('无法从页面中获取到帖子ID，可能网站结构已变更');
+    if (!section) {
+        throw new InvalidParameterError(`未知板块: ${category}`);
     }
 
-    const apiUrl = `${rootUrl}/api/comment/post/${pageId}?order=desc&page=0`;
+    const title = `煎蛋 - ${section.title}`;
+
+    const apiUrl = `${rootUrl}/api/comment/post/${section.postId}?order=desc&page=0`;
     const commentsData = await ofetch(apiUrl);
 
-    if (commentsData.code !== 0) {
+    if (commentsData.code !== 0 || !commentsData.data) {
         throw new Error('没有获取到内容，可能需要更新解析规则');
     }
 
-    const items = commentsData.data.list.map((comment): DataItem => {
+    // Page 0 is the newest page, which only holds the comments posted since it was opened
+    const { current_page: currentPage, list } = commentsData.data;
+    const previous = currentPage > 1 ? await ofetch(`${rootUrl}/api/comment/post/${section.postId}?order=desc&page=${currentPage - 1}`) : undefined;
+
+    const items = [...list, ...(previous?.data?.list ?? [])].map((comment): DataItem => {
         const content = comment.content.replaceAll(/img src="(.*?)"/g, (match, src) => match.replace(src, () => src.replace(/^https?:\/\/(\w+)\.moyu\.im/, 'https://$1.sinaimg.cn')));
 
         return {
             author: comment.author,
             title: `${comment.author}: ${sanitizeHtml(content, { allowedTags: [], allowedAttributes: {} })}`,
             description: content,
-            pubDate: parseSourceDate(comment.date_gmt),
+            pubDate: parseDate(comment.date_gmt),
             link: `${rootUrl}/t/${comment.id}`,
         };
     });

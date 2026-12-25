@@ -6,7 +6,7 @@ import app from '@/app';
 import { config } from '@/config';
 import server from '@/setup.test';
 import cache from '@/utils/cache';
-import md5 from '@/utils/md5';
+import { md5 } from '@/utils/hash';
 import ofetch from '@/utils/ofetch';
 
 vi.mock('@/utils/request-rewriter', () => ({}));
@@ -17,7 +17,7 @@ const previousKey = config.accessKey;
 const previousHotlink = { ...config.hotlink };
 const previousIsPackage = config.isPackage;
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64');
-const imagePath = (url: string) => `/api/sspai/image/${Buffer.from(url).toString('base64url')}`;
+const imagePath = (url: string) => `/api/sspai/image/${Buffer.from(url).toBase64({ alphabet: 'base64url', omitPadding: true })}`;
 
 beforeEach(() => {
     config.accessKey = testKey;
@@ -95,7 +95,7 @@ describe('SSPAI images in authenticated feeds', () => {
         const images = await feedImages();
         const url = new URL(images[0].attribs.src);
         expect((await app.request(url.origin + url.pathname)).status).toBe(403);
-        url.pathname = `/api/sspai/image/${Buffer.from(source + '?other-image').toString('base64url')}`;
+        url.pathname = `/api/sspai/image/${Buffer.from(source + '?other-image').toBase64({ alphabet: 'base64url', omitPadding: true })}`;
         expect((await app.request(url.href)).status).toBe(403);
     });
 
@@ -139,13 +139,13 @@ describe('SSPAI images in authenticated feeds', () => {
         vi.spyOn(cache, 'tryGet').mockResolvedValueOnce({
             title: 'Cached',
             link: 'https://sspai.com/post/114495',
-            description: `<img src="${source}" srcset="${source} 2x"><img src="https://example.com/image.png"><img src="data:image/png;base64,${png.toString('base64')}">`,
+            description: `<img src="${source}" srcset="${source} 2x"><img src="https://example.com/image.png"><img src="data:image/png;base64,${png.toBase64()}">`,
         });
         const images = await feedImages();
         expect(new URL(images[0].attribs.src).search).toBe('');
         expect(images[0].attribs.srcset).toBeUndefined();
         expect(images[1].attribs.src).toBe('https://example.com/image.png');
-        expect(images[2].attribs.src).toBe(`data:image/png;base64,${png.toString('base64')}`);
+        expect(images[2].attribs.src).toBe(`data:image/png;base64,${png.toBase64()}`);
     });
 
     it('preserves direct images for library users without a public HTTP server', async () => {
