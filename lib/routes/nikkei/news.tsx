@@ -6,7 +6,7 @@ import pMap from 'p-map';
 import type { DataItem, Route } from '@/types';
 import cache from '@/utils/cache';
 import got from '@/utils/got';
-import { parseDate } from '@/utils/parse-date';
+import { parseDate } from '@/utils/time';
 
 export const route: Route = {
     path: '/news/:category/:article_type?',
@@ -86,7 +86,9 @@ async function handler(ctx) {
             ...(await cache.tryGet(`nikkei:news:details:v2:${item.link}`, async () => {
                 const { data: response } = await got(item.link);
                 const $ = load(response);
+
                 $('.notFloated_n1oadkwi').remove();
+
                 const pubDate = parseDate($('meta[property="article:published_time"]').attr('content')!);
                 const description = $('section[class^=container_]').html();
                 return {

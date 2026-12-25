@@ -4,15 +4,10 @@ import pMap from 'p-map';
 import type { DataItem, Route } from '@/types';
 import cache from '@/utils/cache';
 import got from '@/utils/got';
-import { parseDate } from '@/utils/parse-date';
-import timezone from '@/utils/timezone';
+import { parseDate } from '@/utils/time';
 
 function parsePublicationDate(value?: string) {
-    if (!value?.trim()) {
-        return;
-    }
-    const date = parseDate(value);
-    return Number.isNaN(date.getTime()) ? undefined : timezone(date, 8);
+    return value ? parseDate(value, 8) : undefined;
 }
 
 export const route: Route = {
@@ -73,6 +68,7 @@ async function handler(ctx) {
         async (item: (typeof list)[number]) => {
             const detail = await cache.tryGet(item.link, async () => {
                 const response = await got(item.link);
+
                 const $ = load(response.data);
                 const published = $('.left-attr.first').text();
                 return {

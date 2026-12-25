@@ -7,49 +7,56 @@ import InvalidParameterError from '@/errors/types/invalid-parameter';
 import type { Route } from '@/types';
 import cache from '@/utils/cache';
 import got from '@/utils/got';
-import { parseDate } from '@/utils/parse-date';
-import timezone from '@/utils/timezone';
+import { parseDateStrict } from '@/utils/time';
 
 // Query the seven daily revisions to retain the existing empty-day selection.
 // Render each published day through the official API so templates and links
 // preserve their source meaning. Cache article HTML separately from item dates.
-function getCurrentEventsDatePath(date: Date): string {
+function getCurrentEventsDatePath(date: Temporal.PlainDate): string {
     const months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-    const year = date.getUTCFullYear();
-    const month = months[date.getUTCMonth()];
-    const day = date.getUTCDate(); // Not zero-padded
+    const year = date.year;
+    const month = months[date.month - 1];
+    const day = date.day; // Not zero-padded
     return `Portal:Current_events/${year}_${month}_${day}`;
 }
+
 // The day's items sit between a {{Current events|...|top=yes}} and a
 // {{Current events|...|bottom=yes}} call. Neither call nests braces, so [^{}] is enough to bound them.
 const TOP_TEMPLATE = /\{\{\s*Current events\s*\|[^{}]*\btop\s*=\s*yes[^{}]*\}\}/i;
 const BOTTOM_TEMPLATE = /\{\{\s*Current events\s*\|[^{}]*\bbottom\s*=\s*yes[^{}]*\}\}/i;
+
 // Simple MediaWiki template parser for {{Current events}} template
 function parseCurrentEventsTemplate(wikitext: string): string | null {
     if (!wikitext) {
         return null;
     }
-    const top = wikitext.match(TOP_TEMPLATE);
+    const top = TOP_TEMPLATE.exec(wikitext);
     if (!top) {
         return null;
     }
-    let content = wikitext.slice(top.index! + top[0].length);
+    let content = wikitext.slice(top.index + top[0].length);
     const bottom = content.match(BOTTOM_TEMPLATE);
     if (bottom) {
         content = content.slice(0, bottom.index);
     }
+
     content = content.trim();
+
     // Strip comments to detect empty content
     content = stripComments(content);
+
     // Check if content is empty or only contains empty bullets (e.g., "*", "**", with whitespace)
     if (/^\s*\*+\s*$/.test(content)) {
         return null;
     }
+
     return content;
 }
+
 function stripComments(html: string): string {
     return sanitizeHtml(html);
 }
+
 async function getRenderedWikiContent(pageName: string): Promise<string> {
     const { data } = await got('https://en.wikipedia.org/w/api.php', {
         searchParams: {
@@ -64,32 +71,18 @@ async function getRenderedWikiContent(pageName: string): Promise<string> {
             'User-Agent': config.trueUA,
         },
     });
-    if (typeof data.parse?.text?.['*'] !== 'string' || data.parse.title?.replaceAll(' ', '_') !== pageName) {
-        throw new Error(`Wikipedia rendered content was unavailable for ${pageName}`);
-    }
     const $ = load(data.parse.text['*']);
     const content = $('.current-events-content');
-    if (content.length !== 1) {
-        throw new Error(`Wikipedia current events body was not found for ${pageName}`);
-    }
-    content.find('style, script').remove();
-    content.find('[href], [src], [poster]').each((_, element) => {
-        const node = $(element);
-        const streamLines = ['href', 'src', 'poster'];
-        for (const attribute of streamLines) {
-            const value = node.attr(attribute);
-            if (value) {
-                node.attr(attribute, new URL(value, `https://en.wikipedia.org/wiki/${pageName}`).href);
-            }
-        }
-    });
     return content.text().trim() ? content.html()! : '';
 }
+
 async function fetchMultipleWikiContent(pageNames: string[]): Promise<Record<string, string>> {
     const url = 'https://en.wikipedia.org/w/api.php';
     const titles = pageNames.join('|');
     const publishedPages = new Set<string>();
+
     let continueParams: Record<string, string> = {};
+
     let hasMore = true;
     while (hasMore) {
         const searchParams = {
@@ -101,6 +94,7 @@ async function fetchMultipleWikiContent(pageNames: string[]): Promise<Record<str
             rvslots: 'main',
             ...continueParams,
         };
+
         // oxlint-disable-next-line no-await-in-loop
         const response = await got(url, {
             searchParams,
@@ -108,7 +102,9 @@ async function fetchMultipleWikiContent(pageNames: string[]): Promise<Record<str
                 'User-Agent': config.trueUA,
             },
         });
+
         const data = JSON.parse(response.body);
+
         if (data.query && data.query.pages) {
             const streamLines = Object.values<{
                 title: string;
@@ -122,9 +118,12 @@ async function fetchMultipleWikiContent(pageNames: string[]): Promise<Record<str
                 if (!(page.revisions && page.revisions[0] && page.revisions[0].slots && page.revisions[0].slots.main)) {
                     continue;
                 }
+
                 const wikitext = page.revisions[0].slots.main['*'];
+
                 // Parse the Current events template content
                 const content = parseCurrentEventsTemplate(wikitext);
+
                 if (!content) {
                     continue;
                 }
@@ -135,6 +134,7 @@ async function fetchMultipleWikiContent(pageNames: string[]): Promise<Record<str
                 publishedPages.add(normalizedTitle);
             }
         }
+
         // Check for continuation
         if (data.continue) {
             continueParams = data.continue;
@@ -142,14 +142,16 @@ async function fetchMultipleWikiContent(pageNames: string[]): Promise<Record<str
             hasMore = false;
         }
     }
-    const results = await unwrapFirstFailure(
-        pMap(publishedPages, async (pageName) => [pageName, await cache.tryGet(`wikipedia:current-events:article:${pageName}`, async () => await getRenderedWikiContent(pageName), config.cache.contentExpire)] as const, {
+    const results = await pMap(
+        publishedPages,
+        async (pageName) => [pageName, await cache.tryGet(`wikipedia:current-events:article:${pageName}`, async () => await getRenderedWikiContent(pageName), config.cache.contentExpire)] as const,
+        {
             concurrency: 3,
-            stopOnError: false,
-        })
+        }
     );
     return Object.fromEntries(results);
 }
+
 export const route: Route = {
     path: '/current-events/:includeToday?',
     categories: ['new-media'],
@@ -197,38 +199,42 @@ export const route: Route = {
     handler,
     description: 'Wikipedia Portal: Current events - Latest news and events from the past 7 days',
 };
+
 async function handler(ctx) {
     const includeToday = ctx.req.param('includeToday') ?? 'auto';
+
     // Determine if we should include today's events
     const dates = determineDates(includeToday);
+
     // Create array of page names for batch request
     const pageNames = dates.map((date) => getCurrentEventsDatePath(date));
     const cacheKey = 'wikipedia:current-events:rendered:' + pageNames.join('|');
+
     try {
         // Single batch request for all pages
         const contentMap = await cache.tryGet(cacheKey, async () => await fetchMultipleWikiContent(pageNames), config.cache.contentExpire);
+
         // Build RSS items from the fetched content
         const items = dates
             .map((date) => {
                 const pageName = getCurrentEventsDatePath(date);
                 const html = contentMap[pageName];
+
                 if (html) {
-                    const year = date.getUTCFullYear();
-                    const month = String(date.getUTCMonth() + 1).padStart(2, '0');
-                    const day = String(date.getUTCDate()).padStart(2, '0');
-                    const dateStr = `${year}-${month}-${day}`;
+                    const dateStr = date.toString();
                     return {
                         title: `Current events: ${dateStr}`,
                         link: `https://en.wikipedia.org/wiki/${pageName}`,
                         description: html,
                         // Represent the source calendar date without inventing a publication time.
-                        pubDate: timezone(parseDate(dateStr, 'YYYY-MM-DD', true), 0),
+                        pubDate: parseDateStrict(dateStr, 'YYYY-MM-DD', 0),
                         guid: `wikipedia-current-events-${dateStr}`,
                     };
                 }
                 return null;
             })
             .filter((item) => item !== null);
+
         return {
             title: 'Wikipedia: Portal: Current events',
             link: 'https://en.wikipedia.org/wiki/Portal:Current_events',
@@ -241,47 +247,45 @@ async function handler(ctx) {
     }
 }
 function determineDates(includeToday: string) {
-    const now = new Date();
-    const currentHourUTC = now.getUTCHours();
-    let shouldIncludeToday = false;
+    const now = Temporal.Now.zonedDateTimeISO('UTC');
+    const currentHourUTC = now.hour;
+    let shouldIncludeToday: boolean;
     switch (includeToday) {
         case 'always':
             shouldIncludeToday = true;
+
             break;
+
         case 'never':
             shouldIncludeToday = false;
+
             break;
+
         case 'auto':
             // Include after 18:00 UTC (6 PM)
             shouldIncludeToday = currentHourUTC >= 18;
+
             break;
+
         default: {
             // Anything else is rejected rather than ignored: silently serving the default feed
             // makes a mistyped parameter look like it took effect.
             if (!/^\d+$/.test(includeToday)) {
                 throw new InvalidParameterError(`Invalid includeToday: ${includeToday}. Expected 'auto', 'always', 'never', or a UTC hour 0-23.`);
             }
+
             // Include after specific hour (0-23). The pattern above already excludes negatives.
             const targetHour = Number(includeToday);
             if (targetHour > 23) {
                 throw new InvalidParameterError(`Invalid includeToday hour: ${includeToday}. Expected a UTC hour 0-23.`);
             }
+
             shouldIncludeToday = currentHourUTC >= targetHour;
         }
     }
+
     // Create array of dates for the past 7 days, optionally including today
     const startOffset = shouldIncludeToday ? 0 : 1;
-    const dates = Array.from({ length: 7 }, (_, i) => {
-        const date = new Date(now);
-        date.setUTCDate(date.getUTCDate() - (i + startOffset));
-        return date;
-    });
+    const dates = Array.from({ length: 7 }, (_, i) => now.toPlainDate().subtract({ days: i + startOffset }));
     return dates;
-}
-async function unwrapFirstFailure<T>(promise: Promise<T>): Promise<T> {
-    try {
-        return await promise;
-    } catch (error) {
-        throw error instanceof AggregateError ? error.errors[0] : error;
-    }
 }

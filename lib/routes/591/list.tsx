@@ -6,6 +6,7 @@ import got from '@/utils/got';
 
 function appendRentalAPIParams(urlString) {
     const searchParams = new URLSearchParams(urlString);
+
     searchParams.set('firstRow', '0');
     searchParams.set('page', '1');
 
@@ -19,14 +20,15 @@ async function getHouseList(houseListURL) {
             Referer: 'https://rent.591.com.tw/',
         },
     });
-    if (data.status !== 1 || !Array.isArray(data.data?.items)) {
+    if (data.status !== 1) {
         throw new Error(`591 rental search failed: ${data.msg || 'the source returned no listing data'}`);
     }
+
     return data.data.items;
 }
 
 const renderHouse = (house) => {
-    const photoList = house.photoList ?? [];
+    const photoList = house.photoList;
 
     return renderToString(
         <>

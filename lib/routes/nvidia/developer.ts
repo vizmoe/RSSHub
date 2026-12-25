@@ -4,20 +4,17 @@ import { decodeHTML } from 'entities';
 import NotFoundError from '@/errors/types/not-found';
 import type { Route } from '@/types';
 import ofetch from '@/utils/ofetch';
-import { parseDate } from '@/utils/parse-date';
 import { getRouteLimit } from '@/utils/route-limit';
+import { parseDate } from '@/utils/time';
 
-interface Post {
+interface WpPost {
     link: string;
     title: { rendered: string };
     content: { rendered: string };
     date_gmt: string;
     modified_gmt: string;
     jetpack_featured_media_url: string;
-    _embedded?: {
-        author?: Array<{ name: string }>;
-        'wp:term'?: Array<Array<{ name: string }>>;
-    };
+    _embedded?: { author?: Array<{ name: string }>; 'wp:term'?: Array<Array<{ name: string }>> };
 }
 
 export const route: Route = {
@@ -65,7 +62,7 @@ export const route: Route = {
         }
         const link = language === 'zh-CN' ? 'https://developer.nvidia.cn/blog/' : 'https://developer.nvidia.com/blog/';
 
-        const posts = await ofetch<Post[]>(`${link}wp-json/wp/v2/posts`, { query: { per_page: Math.min(getRouteLimit(ctx, 20), 100), _embed: 'author,wp:term' } });
+        const posts = await ofetch<WpPost[]>(`${link}wp-json/wp/v2/posts`, { query: { per_page: Math.min(getRouteLimit(ctx, 20), 100), _embed: 'author,wp:term' } });
 
         return {
             title: language === 'zh-CN' ? 'NVIDIA 技术博客' : 'NVIDIA Technical Blog',
@@ -73,7 +70,7 @@ export const route: Route = {
             language,
             item: posts.map((post) => {
                 const $ = load(post.content.rendered, null, false);
-                $('script, style, button, .heading-anchor-link').remove();
+                $('button, .heading-anchor-link').remove();
                 return {
                     title: decodeHTML(post.title.rendered),
                     link: post.link,
@@ -89,7 +86,7 @@ export const route: Route = {
                         ?.flat()
                         .filter((term) => term.name)
                         .map((term) => decodeHTML(term.name)),
-                    image: post.jetpack_featured_media_url || undefined,
+                    image: post.jetpack_featured_media_url,
                 };
             }),
         };

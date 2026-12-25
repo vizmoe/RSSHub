@@ -2,7 +2,7 @@ import { load } from 'cheerio';
 
 import type { Route } from '@/types';
 import got from '@/utils/got';
-import { parseDate } from '@/utils/parse-date';
+import { parseDate } from '@/utils/time';
 
 export const route: Route = {
     path: '/',
@@ -18,6 +18,7 @@ export const route: Route = {
     handler,
     url: 'ygkkk.blogspot.com/',
 };
+
 async function handler() {
     const currentUrl = 'https://ygkkk.blogspot.com';
     const response = await got(`${currentUrl}/feeds/posts/default?alt=rss`);
@@ -36,29 +37,22 @@ async function handler() {
             const category = $item
                 .children('category')
                 .toArray()
-                .map((node) => $(node).text())
-                .filter((value) => value.trim());
+                .map((node) => $(node).text());
             return {
                 link,
-                pubDate: getSourceDate(pubDate),
-                updated: getSourceDate($item.children(String.raw`atom\:updated`).text()),
+                pubDate: parseDate(pubDate),
+                updated: parseDate($item.children(String.raw`atom\:updated`).text()),
                 title,
                 description,
-                author: author.trim() ? author : undefined,
-                category: category.length ? category : undefined,
+                author,
+                category,
             };
         });
+
     return {
         title: feedTitle,
         description: feedDescription,
         link: currentUrl,
         item: items,
     };
-}
-function getSourceDate(value: string): Date | undefined {
-    if (!value.trim()) {
-        return;
-    }
-    const date = parseDate(value);
-    return Number.isFinite(date.getTime()) ? date : undefined;
 }

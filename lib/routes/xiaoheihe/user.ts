@@ -3,7 +3,7 @@ import pMap from 'p-map';
 import type { DataItem, Route } from '@/types';
 import cache from '@/utils/cache';
 import got from '@/utils/got';
-import { parseDate } from '@/utils/parse-date';
+import { parseDate } from '@/utils/time';
 
 import { calculate } from './util';
 
@@ -24,8 +24,10 @@ export const route: Route = {
     maintainers: ['tssujt'],
     handler,
 };
+
 async function handler(ctx) {
     const userId = ctx.req.param('id');
+
     const userResponse = await got({
         method: 'get',
         url: `https://api.xiaoheihe.cn/bbs/app/profile/user/profile?lang=zh-cn&version=1.3.303&userid=${userId}`,
@@ -34,6 +36,7 @@ async function handler(ctx) {
     if (typeof username !== 'string' || !username) {
         throw new Error('Xiaoheihe did not return a public user profile. Please retry later or check whether the source is available.');
     }
+
     const response = await got({
         method: 'get',
         url: `https://api.xiaoheihe.cn/bbs/app/profile/events?lang=zh-cn&version=1.3.303&userid=${userId}&list_type=moment`,
@@ -76,6 +79,7 @@ async function handler(ctx) {
         },
         { concurrency: 3, stopOnError: false }
     );
+
     return {
         title: `${username} 的动态`,
         link: 'https://xiaoheihe.cn',

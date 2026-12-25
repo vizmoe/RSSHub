@@ -4,7 +4,8 @@ import pMap from 'p-map';
 import type { DataItem, Language, Route } from '@/types';
 import cache from '@/utils/cache';
 import ofetch from '@/utils/ofetch';
-import { parseDate } from '@/utils/parse-date';
+import { getRouteLimit } from '@/utils/route-limit';
+import { parseDate } from '@/utils/time';
 
 const baseUrl = 'https://platform.kimi.ai';
 const targetUrl = `${baseUrl}/blog`;
@@ -35,8 +36,7 @@ export const route: Route = {
 };
 
 async function handler(ctx) {
-    const requestedLimit = Math.trunc(Number(ctx.req.query('limit')));
-    const limit = Number.isFinite(requestedLimit) && requestedLimit > 0 ? requestedLimit : 20;
+    const limit = getRouteLimit(ctx, 20);
 
     const response = await ofetch(targetUrl);
     const $ = load(response);

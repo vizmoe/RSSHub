@@ -6,8 +6,9 @@ import type { Data, DataItem, Route } from '@/types';
 import { ViewType } from '@/types';
 import cache from '@/utils/cache';
 import ofetch from '@/utils/ofetch';
-import { parseDate } from '@/utils/parse-date';
+import { getRouteLimit } from '@/utils/route-limit';
 import parser from '@/utils/rss-parser';
+import { parseDate } from '@/utils/time';
 
 const baseUrl = 'https://openclaw.ai';
 
@@ -32,8 +33,7 @@ export const route: Route = {
 async function handler(ctx: Context): Promise<Data> {
     const xml = await ofetch(`${baseUrl}/rss.xml`);
     const feed = await parser.parseString(xml);
-    const requestedLimit = Math.trunc(Number(ctx.req.query('limit')));
-    const limit = Number.isFinite(requestedLimit) && requestedLimit > 0 ? requestedLimit : 20;
+    const limit = getRouteLimit(ctx, 20);
     const list = feed.items.filter((entry) => entry.link).slice(0, limit);
 
     const item = await pMap(

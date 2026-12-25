@@ -4,16 +4,15 @@ import pMap from 'p-map';
 import type { DataItem, Route } from '@/types';
 import cache from '@/utils/cache';
 import ofetch from '@/utils/ofetch';
-import { parseDate } from '@/utils/parse-date';
-import timezone from '@/utils/timezone';
+import { parseDate } from '@/utils/time';
 
 type ArticleDetails = Pick<DataItem, 'description' | 'author' | 'updated'>;
 type XiumiDocument = {
-    cubes?: Array<{
-        pages?: Array<{
-            layers?: Array<{
-                _comp?: {
-                    _$raHTML?: string;
+    cubes: Array<{
+        pages: Array<{
+            layers: Array<{
+                _comp: {
+                    _$raHTML: string;
                 };
             }>;
         }>;
@@ -21,37 +20,30 @@ type XiumiDocument = {
 };
 async function fetchArticleDetails(link: string): Promise<ArticleDetails> {
     const response = await ofetch(link);
-    const $ = load(response);
     if (new URL(link).hostname === 'c.xiumius.cn') {
         const encodedInfo = response.match(/injectedData\.showInfo\s*=\s*JSON\.parse\(decodeURIComponent\("([^"]+)"/);
         if (encodedInfo) {
             const info: {
-                show_data_url?: string;
-                owner?: {
-                    nickname?: string;
+                show_data_url: string;
+                owner: {
+                    nickname: string;
                 };
-                updated_at?: string;
+                updated_at: string;
             } = JSON.parse(decodeURIComponent(encodedInfo[1]));
-            if (info.show_data_url) {
-                const dataUrl = new URL(info.show_data_url, link);
-                if (dataUrl.protocol === 'https:' && dataUrl.hostname === 'sd.xiumius.cn' && dataUrl.pathname.startsWith('/xmi/pd/')) {
-                    const document = await ofetch<XiumiDocument>(dataUrl.href);
-                    const description = document.cubes
-                        ?.flatMap((cube) => cube.pages ?? [])
-                        .flatMap((page) => page.layers ?? [])
-                        .map((layer) => layer._comp?._$raHTML)
-                        .filter(Boolean)
-                        .join('');
-                    return {
-                        description: description || undefined,
-                        author: info.owner?.nickname,
-                        updated: info.updated_at ? parseDate(info.updated_at) : undefined,
-                    };
-                }
-            }
+            const document = await ofetch<XiumiDocument>(new URL(info.show_data_url, link).href);
+            return {
+                description: document.cubes
+                    .flatMap((cube) => cube.pages)
+                    .flatMap((page) => page.layers)
+                    .map((layer) => layer._comp._$raHTML)
+                    .join(''),
+                author: info.owner.nickname,
+                updated: parseDate(info.updated_at),
+            };
         }
     }
-    return { description: $('.v_news_content').html() || undefined };
+    const $ = load(response);
+    return { description: $('.v_news_content').html() };
 }
 export const route: Route = {
     path: '/lib/tzgg/:category?',
@@ -104,17 +96,21 @@ export const route: Route = {
     maintainers: ['linsenwang', 'Aquarius-Situla'],
     handler,
 };
+
 async function handler(ctx) {
     /* Determine the target URL based on whether a specific category is requested */
     const { category } = ctx.req.param();
     const host = category ? `https://lib.tsinghua.edu.cn/tzgg/${category}.htm` : 'https://lib.tsinghua.edu.cn/tzgg.htm';
     const response = await ofetch(host);
     const $ = load(response);
+
     /* Extract the feed title, either the specific category name or the global title */
     const feedTitle = category ? $('.tags .on').text() : '通知公告';
+
     /* Extract the logo image URL to be used as the feed icon */
     const imageUrl = $('div.logo a img').attr('src');
     const image = imageUrl ? new URL(imageUrl, host).href : undefined;
+
     /* Parse the list of notices and extract metadata for each item */
     const list = $('ul.notice-list li')
         .toArray()
@@ -127,18 +123,22 @@ async function handler(ctx) {
             } => {
                 const $item = $(item);
                 const title = $item.find('a').text();
-                const time = $item.find('.notice-date').text().trim();
+                const time = $item.find('.notice-date').text();
                 const a = $item.find('a').attr('href');
+
                 const itemCategory = category ? feedTitle : $item.find('.notice-label').text();
+
                 const fullUrl = new URL(a!, host).href;
+
                 return {
                     title,
                     link: fullUrl,
-                    pubDate: time ? timezone(parseDate(time, 'YYYY/MM/DD'), 8) : undefined,
+                    pubDate: parseDate(time, 'YYYY/MM/DD', 8),
                     category: itemCategory,
                 };
             }
         );
+
     /* Fetch full article content for each notice using RSSHub's cache mechanism */
     const items = await pMap(
         list,
@@ -148,6 +148,7 @@ async function handler(ctx) {
         },
         { concurrency: 3, stopOnError: false }
     );
+
     return {
         title: '图书馆通知公告 - ' + feedTitle,
         link: host,

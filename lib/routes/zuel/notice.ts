@@ -5,7 +5,7 @@ import NotFoundError from '@/errors/types/not-found';
 import type { DataItem, Route } from '@/types';
 import cache from '@/utils/cache';
 import got from '@/utils/got';
-import { parseDate } from '@/utils/parse-date';
+import { parseDate } from '@/utils/time';
 
 export const route: Route = {
     path: '/notice',
@@ -48,6 +48,7 @@ async function handler() {
             const $item = $(item);
 
             const a = $item.find('.Article_Title a');
+
             const link = getNoticeLink(a.attr('href'), currentUrl);
             if (!link) {
                 return [];
@@ -56,7 +57,7 @@ async function handler() {
             return [
                 {
                     title: a.text(),
-                    pubDate: getPublicationDate($item.find('.Article_PublishDate').text()),
+                    pubDate: parseDate($item.find('.Article_PublishDate').text()),
                     link,
                 },
             ];
@@ -72,6 +73,7 @@ async function handler() {
                 });
 
                 const content = load(detailResponse.data);
+
                 const article = content('.wp_articlecontent, .psgCont, .infodetail').first();
                 const description = article.html();
                 if (!description?.trim() || (!article.text().trim() && !article.find('img[src], video, audio, iframe[src], a[href], svg, picture').length)) {
@@ -101,12 +103,4 @@ function getNoticeLink(href: string | undefined, baseUrl: string) {
     } catch {
         return;
     }
-}
-
-function getPublicationDate(value: string) {
-    if (!value.trim()) {
-        return;
-    }
-    const date = parseDate(value);
-    return Number.isFinite(date.getTime()) ? date : undefined;
 }

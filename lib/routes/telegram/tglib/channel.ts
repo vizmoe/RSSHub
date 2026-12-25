@@ -5,10 +5,12 @@ import { HTMLParser } from 'teleproto/extensions/html.js';
 import { returnBigInt } from 'teleproto/Helpers.js';
 import { getDisplayName, getPeerId } from 'teleproto/Utils.js';
 
+import { config } from '@/config';
 import type { DataItem } from '@/types';
 import cache from '@/utils/cache';
-import { parseDate } from '@/utils/parse-date';
+import { md5 } from '@/utils/hash';
 import { getTelegramMessageLink } from '@/utils/telegram-message';
+import { parseDate, toRFC822 } from '@/utils/time';
 
 import { getClient, getDocument, getFilename, unwrapMedia } from './client';
 
@@ -51,13 +53,14 @@ function getMessageMediaUrl(requestUrl: string, username: string, messageId: num
     const channelPathIndex = request.pathname.lastIndexOf('/telegram/channel/');
     const prefix = forwardedPrefix ?? (channelPathIndex === -1 ? '' : request.pathname.slice(0, channelPathIndex));
     const url = new URL(request.origin);
-    url.pathname = `${prefix.replace(/\/+$/, '')}/telegram/media/${username}/${messageId}`;
-    for (const key of ['key', 'code']) {
-        const value = request.searchParams.get(key);
-        if (value) {
-            url.searchParams.set(key, value);
-        }
+    url.pathname = `/telegram/media/${username}/${messageId}`;
+    if (config.accessKey) {
+        // The feed is cached and shared by every client allowed to read it, so it must not carry the requester's own
+        // key or code; the access code of the media path itself is the same for all of them and only opens that path.
+        // The reverse proxy strips the prefix before access control sees the path, so the code is computed without it.
+        url.searchParams.set('code', md5(url.pathname + config.accessKey));
     }
+    url.pathname = prefix.replace(/\/+$/, '') + url.pathname;
     return url.href;
 }
 
@@ -291,6 +294,8 @@ export default async function handler(ctx: Context) {
     const entity = await client.getEntity(peer);
 
     let attachments: string[] = [];
+    let captions: string[] = [];
+    let titleText = '';
     let groupReplyTo: Api.TypeMessageReplyHeader | undefined;
     const messages = (await client.getMessages(peer, { limit: 50 })) as TelegramMessageLike[];
 
@@ -351,7 +356,7 @@ export default async function handler(ctx: Context) {
             return resolvedPeers.get(key);
         }
         try {
-            const resolved = (await client.getEntity(targetPeer)) as TelegramEntityLike;
+            const resolved = await client.getEntity(targetPeer);
             if (key) {
                 resolvedPeers.set(key, resolved);
             }
@@ -394,9 +399,9 @@ export default async function handler(ctx: Context) {
             if (!bodyHtml && externalEntity && !(externalEntity instanceof Api.ChannelForbidden || externalEntity instanceof Api.ChatForbidden) && externalMsgId) {
                 const cacheKey = `${safeGetPeerKey(externalPeer!) ?? externalUsername ?? 'peer'}:${externalMsgId}`;
                 if (!externalMessageHtmlCache.has(cacheKey)) {
-                    const cachedHtml = (await cache.tryGet(`telegram:replyHtml:${cacheKey}`, async () => {
+                    const cachedHtml = await cache.tryGet<string>(`telegram:replyHtml:${cacheKey}`, async () => {
                         try {
-                            const fetched = (await client.getMessages(externalEntity as Parameters<typeof client.getMessages>[0], { ids: [externalMsgId] })) as TelegramMessageLike[];
+                            const fetched = (await client.getMessages(externalEntity, { ids: [externalMsgId] })) as TelegramMessageLike[];
                             const extMsg = fetched?.[0];
                             if (extMsg?.message) {
                                 return formatMessageHtml(extMsg.message, extMsg.entities);
@@ -408,8 +413,8 @@ export default async function handler(ctx: Context) {
                             // Ignore inaccessible external messages and fall back to replyMedia.
                         }
                         return '';
-                    })) as string;
-                    externalMessageHtmlCache.set(cacheKey, cachedHtml);
+                    });
+                    externalMessageHtmlCache.set(cacheKey, cachedHtml ?? '');
                 }
                 bodyHtml = externalMessageHtmlCache.get(cacheKey) ?? '';
             }
@@ -471,6 +476,11 @@ export default async function handler(ctx: Context) {
             }
         }
         attachments.unshift(...parts);
+        // any message of an album may have a caption; messages come newest first, so this keeps album order and the earliest caption sets the title
+        if (message.message) {
+            captions.unshift(`<p>${HTMLParser.unparse(message.message, message.entities).replaceAll('\n', '<br/>')}</p>`);
+            titleText = message.text;
+        }
         if (message.groupedId && messages[index + 1]?.groupedId?.eq(message.groupedId)) {
             continue;
         }
@@ -488,12 +498,13 @@ export default async function handler(ctx: Context) {
         let description = replyQuote.html + attachments.join('<br/>\n');
         attachments = []; // emitting these, buffer other ones
 
-        if (message.message) {
-            description += `<p>${formatMessageHtml(message.message, message.entities)}</p>`;
-        }
+        // some senders repeat the same caption on every message of an album
+        description += [...new Set(captions)].join('');
+        captions = [];
 
         const pubDate = message.date === undefined ? undefined : parseDate(message.date * 1000);
-        const title = message.text.split('\n', 1)[0] || pubDate?.toUTCString() || '';
+        const title = titleText.split('\n', 1)[0] || (pubDate ? toRFC822(pubDate) : '');
+        titleText = '';
         const link = getTelegramMessageLink(username!, message.id);
         item.push({
             title,

@@ -33,7 +33,7 @@ import type { Element } from 'domhandler';
 import cache from '@/utils/cache';
 import logger from '@/utils/logger';
 import ofetch from '@/utils/ofetch';
-import { parseDate } from '@/utils/parse-date';
+import { parseDate } from '@/utils/time';
 
 class WeChatMpError extends Error {
     constructor(message: string) {
@@ -401,8 +401,8 @@ const fixArticleContent = (html?: string | Cheerio<Element>, skipImg = false): s
         }
 
         const width_ = Math.min(Number.parseInt(width), 677);
-        $iframe.attr('width', width_.toString());
-        $iframe.attr('height', (width_ / Number(ratio)).toString());
+        $iframe.attr('width', String(width_));
+        $iframe.attr('height', String(width_ / Number(ratio)));
     });
     // fix section
     $('section').each((_, section) => {
@@ -486,7 +486,7 @@ type WeChatMpPage = {
     author: string;
     description: string;
     summary: string;
-    pubDate?: Date;
+    pubDate?: Temporal.Instant;
     mpName?: string;
     enclosure_url?: string;
     itunes_duration?: string | number;

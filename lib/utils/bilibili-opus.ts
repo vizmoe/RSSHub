@@ -7,7 +7,7 @@ import { config } from '@/config';
 import CaptchaError from '@/errors/types/captcha';
 import ConfigNotFoundError from '@/errors/types/config-not-found';
 import cache from '@/utils/cache';
-import md5 from '@/utils/md5';
+import { md5 } from '@/utils/hash';
 import ofetch from '@/utils/ofetch';
 
 export interface BilibiliOpusImage {
@@ -281,7 +281,7 @@ export const encryptBilibiliPassword = (publicKeyPem: string, hash: string, pass
             padding: constants.RSA_PKCS1_PADDING,
         },
         Buffer.from(`${hash}${password}`, 'utf8')
-    ).toString('base64');
+    ).toBase64();
 
 export const signBilibiliOauthParams = (params: Record<string, string>, appSecret = bilibiliOauthAppSecret): string => {
     const searchParams = new URLSearchParams(params);
@@ -349,7 +349,7 @@ export const loginBilibiliWithPassword = async (username: string, password: stri
     }
 
     const encryptedPassword = encryptBilibiliPassword(keyResponse.data.key, keyResponse.data.hash, password);
-    const nowSeconds = Math.floor(Date.now() / 1000);
+    const nowSeconds = Math.floor(Temporal.Now.instant().epochMilliseconds / 1000);
     const body = signBilibiliOauthParams({
         appkey: bilibiliOauthAppKey,
         password: encryptedPassword,
@@ -446,5 +446,5 @@ export const getBilibiliPasswordCookie = async (loginUid?: string, forceRefresh 
         return cookie;
     }
 
-    return (await cache.tryGet(cacheKey, () => loginBilibiliWithPassword(username, password), config.cache.contentExpire, false)) as string;
+    return await cache.tryGet<string>(cacheKey, () => loginBilibiliWithPassword(username, password), config.cache.contentExpire, false);
 };

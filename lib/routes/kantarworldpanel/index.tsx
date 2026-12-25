@@ -6,8 +6,8 @@ import type { DataItem, Language, Route } from '@/types';
 import cache from '@/utils/cache';
 import got from '@/utils/got';
 import ofetch from '@/utils/ofetch';
-import { parseDate } from '@/utils/parse-date';
 import { getRouteLimit } from '@/utils/route-limit';
+import { parseDate } from '@/utils/time';
 
 export const route: Route = {
     path: '/:region?/:category{.+}?',
@@ -122,7 +122,7 @@ async function handler(ctx) {
                 link,
                 description: renderToString(
                     <>
-                        {description || undefined}
+                        {description}
                         {imageSrc ? (
                             <figure>
                                 <img src={imageSrc} />
@@ -145,11 +145,14 @@ async function handler(ctx) {
             if (/dwl\.php/.test(item.link!)) {
                 return { ...item, enclosure_url: item.link, enclosure_type: 'application/pdf' };
             }
+
             const detail = await cache.tryGet(`kantarworldpanel:detail:${item.link}`, async () => {
                 const detailResponse = await ofetch.raw<string, 'text'>(item.link!, { responseType: 'text' });
+
                 if (!detailResponse.url.startsWith(rootUrl)) {
                     return;
                 }
+
                 const content = load(detailResponse._data!);
                 return {
                     title: content('h1.newshead').text(),

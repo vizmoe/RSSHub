@@ -5,8 +5,7 @@ import InvalidParameterError from '@/errors/types/invalid-parameter';
 import type { DataItem, Language, Route } from '@/types';
 import cache from '@/utils/cache';
 import got from '@/utils/got';
-import { parseDate } from '@/utils/parse-date';
-import timezone from '@/utils/timezone';
+import { parseDate } from '@/utils/time';
 
 export const route: Route = {
     path: '/dh/:language?',
@@ -34,7 +33,7 @@ export const route: Route = {
 
 | English | 中文简体 | 中文繁體 |
 | ------- | -------- | -------- |
-| english | chs      | tc\\_chi  |`,
+| english | chs      | tc_chi   |`,
 };
 
 async function handler(ctx) {
@@ -57,21 +56,22 @@ async function handler(ctx) {
 
     const languageCode = languageCodes[language];
     const { data } = await got(`${rootUrl}/data_pr.json`);
-    const list = data.map((item): DataItem => {
-        const publishedDate = item[`date_${languageCode}`];
-        return {
+    const list = data
+        .map((item): DataItem => ({
             title: item[`name_${languageCode}`],
             link: new URL(item[`link_${languageCode}`], currentUrl).href,
-            pubDate: publishedDate ? timezone(parseDate(publishedDate, language === 'english' ? 'D-MMMM-YYYY' : 'YYYY年M月D日'), 8) : undefined,
-        };
-    });
+            pubDate: parseDate(item[`date_${languageCode}`], language === 'english' ? 'D-MMMM-YYYY' : 'YYYY年M月D日', 8),
+        }))
+        .filter((item, index, items) => items.findIndex((candidate) => candidate.link === item.link) === index);
 
     const items = await pMap(
         list,
         (item: DataItem) =>
             cache.tryGet(item.link!, async () => {
                 const detailResponse = await got(item.link!);
+
                 const content = load(detailResponse.data);
+
                 return { ...item, description: content('#pressrelease').html() };
             }),
         { concurrency: 3 }

@@ -5,12 +5,12 @@ import pMap from 'p-map';
 import type { DataItem, Route } from '@/types';
 import cache from '@/utils/cache';
 import got from '@/utils/got';
-import { parseDate } from '@/utils/parse-date';
 import { getRouteLimit } from '@/utils/route-limit';
+import { parseDate } from '@/utils/time';
 
 import { renderDescription } from './templates/description';
 
-export const handler = async (ctx) => {
+const handler = async (ctx) => {
     const { column } = ctx.req.param();
     const limit = getRouteLimit(ctx, 20);
 
@@ -45,7 +45,7 @@ export const handler = async (ctx) => {
             pubDate: parseDate(item.published_timestamp, 'X'),
             link: new URL(`api/v1/posts/${item.id}`, apiRootUrl).href,
             category: [...new Set([...item.tags, item.column?.title])].filter(Boolean),
-            author: item.authors.map((a) => a.realname ?? a.nickname).join('/'),
+            author: item.authors?.map((a) => a.realname || a.nickname).join('/'),
             guid,
             id: guid,
             content: {
@@ -86,7 +86,7 @@ export const handler = async (ctx) => {
                 item.pubDate = parseDate(data.published_timestamp, 'X');
                 item.link = new URL(`news/${data.id}`, rootUrl).href;
                 item.category = [...new Set([...data.tags, data.column?.title])].filter(Boolean);
-                item.author = data.authors.map((a) => a.realname ?? a.nickname).join('/');
+                item.author = data.authors?.map((a) => a.realname || a.nickname).join('/');
                 item.guid = guid;
                 item.id = guid;
                 item.content = {

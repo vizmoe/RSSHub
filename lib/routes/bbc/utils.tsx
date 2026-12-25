@@ -8,13 +8,14 @@ import type { JSX } from 'hono/jsx/jsx-runtime';
 import type { DataItem } from '@/types';
 import ofetch from '@/utils/ofetch';
 import { getRouteLimit } from '@/utils/route-limit';
+import { compareDates } from '@/utils/time';
 
 export const limitBbcItems = <T extends Pick<DataItem, 'pubDate'>>(items: T[], ctx: Context): T[] => {
     const limit = getRouteLimit(ctx);
     if (limit === undefined) {
         return items;
     }
-    const sortedItems = ctx.req.query('sorted') === 'false' ? items : items.toSorted((a, b) => +new Date(b.pubDate || 0) - +new Date(a.pubDate || 0));
+    const sortedItems = ctx.req.query('sorted') === 'false' ? items : items.toSorted((a, b) => compareDates(b.pubDate, a.pubDate));
     return sortedItems.slice(0, limit);
 };
 
@@ -369,7 +370,7 @@ export const extractInitialData = ($: CheerioAPI): any => {
     const initialDataText = JSON.parse(
         $('script:contains("window.__INITIAL_DATA__")')
             .text()
-            .match(/window\.__INITIAL_DATA__\s*=\s*(\S.*)?;/)?.[1] ?? '"{}"'
+            .match(/window\.__INITIAL_DATA__\s*=\s*(\S.*)?;/s)?.[1] ?? '"{}"'
     );
 
     return JSON.parse(initialDataText);
@@ -412,7 +413,8 @@ export const fetchBbcContent = async (link: string, item) => {
         case hostname === 'www.bbc.co.uk':
         case pathname.startsWith('/sport'):
             return extractArticleWithInitialData($, item);
-        case pathname.startsWith('/sounds/play') || pathname.startsWith('/news/live'):
+        // Interactive pages (/zhongwen/resources/) carry no page data
+        case pathname.startsWith('/sounds/play') || pathname.startsWith('/news/live') || pathname.startsWith('/zhongwen/resources/'):
             return {
                 description: item.content ?? item.description ?? '',
             };

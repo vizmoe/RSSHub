@@ -1,6 +1,7 @@
 import InvalidParameterError from '@/errors/types/invalid-parameter';
 import type { Route } from '@/types';
 import got from '@/utils/got';
+import { parseDate } from '@/utils/time';
 
 export const route: Route = {
     path: '/dynamic/:uid?',
@@ -35,9 +36,9 @@ async function handler(ctx) {
         const { publish_time, title, content, pics = [], post_id } = item;
         return {
             title,
-            description: [content, pics.map((url) => `<img src="${url}"/>`).join('')].filter((str) => !!str).join('<br/>'),
+            description: [content, pics.map((url) => `<img src="${url}"/>`).join('')].filter(Boolean).join('<br/>'),
             link: `${baseUrl}/p/${post_id}`,
-            pubDate: new Date(Number(publish_time) * 1000).toUTCString(),
+            pubDate: parseDate(publish_time, 'X'),
         };
     });
     return {

@@ -1,21 +1,16 @@
-import { type CheerioAPI, load } from 'cheerio';
+import type { CheerioAPI } from 'cheerio';
+import { load } from 'cheerio';
 import type { Context } from 'hono';
 import pMap from 'p-map';
 
 import type { DataItem, Route } from '@/types';
 import cache from '@/utils/cache';
 import ofetch from '@/utils/ofetch';
-import { parseDate } from '@/utils/parse-date';
-import timezone from '@/utils/timezone';
+import { parseDateStrict } from '@/utils/time';
 
 const host = 'https://www.wzbc.edu.cn';
 function parseSourceDate(value: string) {
-    const text = value.trim();
-    if (!/^\d{4}-\d{2}-\d{2}(?: \d{2}:\d{2}:\d{2})?$/.test(text)) {
-        return;
-    }
-    const date = timezone(parseDate(text, text.length === 10 ? 'YYYY-MM-DD' : 'YYYY-MM-DD HH:mm:ss', true), 8);
-    return Number.isNaN(date.getTime()) ? undefined : date;
+    return parseDateStrict(value, value.length === 10 ? 'YYYY-MM-DD' : 'YYYY-MM-DD HH:mm:ss', 8);
 }
 const parserAbb = ($: CheerioAPI) => ({
     title: $('title').text(),
@@ -32,6 +27,7 @@ const parserAbb = ($: CheerioAPI) => ({
             };
         }),
 });
+
 const parserFull = ($: CheerioAPI) => ({
     title: $('title').text(),
     item: $('.pro-con.son .item')
@@ -48,6 +44,7 @@ const parserFull = ($: CheerioAPI) => ({
             };
         }),
 });
+
 const MAP = {
     news: { path: 'Col46', func: parserFull },
     media: { path: 'Col48', func: parserFull },
@@ -56,6 +53,7 @@ const MAP = {
     workday: { path: 'Col51', func: parserAbb },
     activity: { path: 'Col50', func: parserAbb },
 };
+
 export const route: Route = {
     path: '/:type?',
     categories: ['university'],
@@ -68,10 +66,13 @@ export const route: Route = {
 | -------- | -------- | -------- | -------- | ------- | -------- |
 | news     | media    | notice   | jobs     | workday | activity |`,
 };
+
 async function handler(ctx: Context) {
     const { type } = ctx.req.param();
     const { path, func } = MAP[type] ?? MAP.notice;
+
     const response = await ofetch(`${host}/Col/${path}/Index.aspx`);
+
     const feed = func(load(response));
     const items = await pMap<
         DataItem & {
@@ -90,13 +91,12 @@ async function handler(ctx: Context) {
                         .replace(/^时间[：:]/, '')
                 );
                 return {
-                    description: $('.pro-con.deat .bottom').html() || undefined,
+                    description: $('.pro-con.deat .bottom').html(),
                     author:
                         $('.pro-con.deat .top .auth')
                             .text()
-                            .replace(/^作者[：:]\s*/, '')
-                            .trim() || undefined,
-                    ...(pubDate && { pubDate }),
+                            .replace(/^作者[：:]\s*/, '') || undefined,
+                    pubDate,
                 } satisfies Pick<DataItem, 'description' | 'pubDate' | 'author'>;
             });
             return { ...item, ...detail };

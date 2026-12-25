@@ -4,8 +4,7 @@ import pMap from 'p-map';
 import type { DataItem, Route } from '@/types';
 import cache from '@/utils/cache';
 import got from '@/utils/got';
-import { parseDate } from '@/utils/parse-date';
-import timezone from '@/utils/timezone';
+import { parseDate } from '@/utils/time';
 
 const rootUrl = 'http://www.nifd.cn';
 
@@ -53,12 +52,12 @@ async function handler(ctx) {
         .toArray()
         .map((item): DataItem & { link: string } => {
             const $item = $(item);
-            const date = ($item.find('p > span:nth-child(1)').text() || $item.children('span').text()).replaceAll(/[[\]]/g, '');
+            const date = $item.children('span').text().replaceAll(/[[\]]/g, '');
             return {
-                title: $item.find('h2, h4').first().text(),
+                title: $item.find('h4').text(),
                 link: new URL($item.find('a').attr('href')!, rootUrl).href,
                 author: $item.find('p > span:nth-child(2)').text(),
-                pubDate: date ? timezone(parseDate(date, ['YYYY-MM-DD', 'YYYY年MM月DD日']), 8) : undefined,
+                pubDate: parseDate(date, 'YYYY年MM月DD日', 8),
             };
         });
 
@@ -70,13 +69,16 @@ async function handler(ctx) {
                 const detailResponse = await got.get(item.link);
                 const content = load(detailResponse.data);
                 const details: Pick<DataItem, 'description' | 'enclosure_url' | 'enclosure_type' | 'enclosure_title'> = { description: content('div.qrd-content').html() };
+
                 const $enclosureEl = content('div.report-bottom a').first();
                 const enclosureUrl = $enclosureEl.attr('href');
+
                 if (enclosureUrl) {
                     details.enclosure_url = new URL(enclosureUrl, rootUrl).href;
                     details.enclosure_type = `application/${enclosureUrl.split(/\./).pop() ?? 'pdf'}`;
                     details.enclosure_title = $enclosureEl.prev().text();
                 }
+
                 return details;
             })),
         }),

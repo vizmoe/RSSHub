@@ -3,9 +3,8 @@ import { renderToString } from 'hono/jsx/dom/server';
 import NotFoundError from '@/errors/types/not-found';
 import type { Route } from '@/types';
 import got from '@/utils/got';
-import { parseDate } from '@/utils/parse-date';
 import { getRouteLimit } from '@/utils/route-limit';
-import timezone from '@/utils/timezone';
+import { parseDate } from '@/utils/time';
 
 export const route: Route = {
     path: '/:column',
@@ -53,7 +52,7 @@ async function handler(ctx) {
     if (!data?.length) {
         throw new NotFoundError('No videos found for this CNTV column. Check the column ID on a programme episode page.');
     }
-    const name = data[0].title.match(/《(.*?)》/)[1];
+    const name = data[0].title.match(/[《[](.*?)[》\]]/)[1];
 
     return {
         title: `CNTV 栏目 - ${name}`,
@@ -72,7 +71,7 @@ async function handler(ctx) {
                     </p>
                 </>
             ),
-            pubDate: timezone(parseDate(item.time, 'YYYY-MM-DD HH:mm:ss'), 8),
+            pubDate: parseDate(item.time, 'YYYY-MM-DD HH:mm:ss', 8),
             link: item.url,
         })),
     };

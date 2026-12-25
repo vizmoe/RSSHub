@@ -4,7 +4,7 @@ import pMap from 'p-map';
 import type { Route } from '@/types';
 import cache from '@/utils/cache';
 import ofetch from '@/utils/ofetch';
-import { parseDate } from '@/utils/parse-date';
+import { parseDate } from '@/utils/time';
 
 export const route: Route = {
     path: '/news',
@@ -29,6 +29,7 @@ async function handler() {
                 pubDate: parseDate(`${$item.find('p.date').text().replaceAll('.', '-')}T00:00:00Z`),
             };
         });
+
     const candidates = list;
     const items = await pMap(
         candidates,

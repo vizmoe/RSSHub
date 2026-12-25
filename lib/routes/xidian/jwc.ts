@@ -4,9 +4,10 @@ import pMap from 'p-map';
 import type { DataItem, Route } from '@/types';
 import cache from '@/utils/cache';
 import got from '@/utils/got';
-import { parseDate } from '@/utils/parse-date';
+import { parseDate } from '@/utils/time';
 
 const baseUrl = 'https://jwc.xidian.edu.cn';
+
 export const route: Route = {
     path: '/jwc/:category?',
     categories: ['university'],
@@ -28,11 +29,13 @@ export const route: Route = {
 | :------: | :------: | :------: | :------: | :------: |
 |   jxxx   |   jxyj   |   sjjx   |   zljk   |   tzgg   |`,
 };
+
 async function handler(ctx) {
     const { category = 'tzgg' } = ctx.req.param();
     const url = `${baseUrl}/${category}.htm`;
     const response = await got(url);
     const $ = load(response.data);
+
     let items = $('.list ul li')
         .toArray()
         .map((item): DataItem => {
@@ -43,31 +46,28 @@ async function handler(ctx) {
                 pubDate: parseDate($item.find('.con span').text()),
             };
         });
+
     items = await pMap(
         items,
-        (item) =>
-            mapResolvedValue(
-                cache.tryGet(`xidian:jwc:content:v1:${item.link}`, async () => {
-                    const detailResponse = await got(item.link, {
-                        headers: {
-                            referer: url,
-                        },
-                    });
-                    const content = load(detailResponse.data);
-                    content('.tit, .zd, #div_vote_id').remove();
-                    return { description: content('.con').html() };
-                }),
-                (detail) => ({ ...item, ...detail })
-            ),
+        async (item) => {
+            const detail = await cache.tryGet(`xidian:jwc:content:v1:${item.link}`, async () => {
+                const detailResponse = await got(item.link, {
+                    headers: {
+                        referer: url,
+                    },
+                });
+                const content = load(detailResponse.data);
+                content('.tit, .zd, #div_vote_id').remove();
+                return { description: content('.con').html() };
+            });
+            return { ...item, ...detail };
+        },
         { concurrency: 3, stopOnError: false }
     );
+
     return {
         title: $('title').text(),
         link: url,
         item: items,
     };
-}
-async function mapResolvedValue<T, U>(promise: Promise<T>, mapper: (value: T) => U | Promise<U>): Promise<U> {
-    const value = await promise;
-    return mapper(value);
 }

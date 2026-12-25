@@ -4,8 +4,7 @@ import pMap from 'p-map';
 import type { DataItem, Route } from '@/types';
 import cache from '@/utils/cache';
 import got from '@/utils/got';
-import { parseDate } from '@/utils/parse-date';
-import timezone from '@/utils/timezone';
+import { parseDate } from '@/utils/time';
 
 export const route: Route = {
     path: '/zsjy/:category?',
@@ -38,7 +37,7 @@ async function handler(ctx) {
     const category = ctx.req.param('category') ?? 'bkszs';
 
     const rootUrl = 'https://dky.sicau.edu.cn';
-    const currentUrl = `${rootUrl}/${category === 'bkszs' ? 'zsxx' : 'zsjy'}/${category}.htm`;
+    const currentUrl = `${rootUrl}/zsxx/${category}.htm`;
     const response = await got({
         method: 'get',
         url: currentUrl,
@@ -53,7 +52,7 @@ async function handler(ctx) {
 
             return {
                 title: $item.text(),
-                pubDate: timezone(parseDate($item.prev().text()), 8),
+                pubDate: parseDate($item.prev().text(), 8),
                 link: new URL($item.attr('href')!, currentUrl).href,
             };
         });
@@ -70,11 +69,9 @@ async function handler(ctx) {
                 const content = load(detailResponse.data);
 
                 content('.v_news_content script[vurl]').each((_, element) => {
-                    const videoUrl = content(element).attr('vurl');
-                    if (videoUrl) {
-                        content(element).replaceWith(content('<video controls></video>').attr('src', new URL(videoUrl, item.link).href));
-                    }
+                    content(element).replaceWith(content('<video controls></video>').attr('src', element.attribs.vurl));
                 });
+
                 item.description = content('.v_news_content').html();
 
                 return { description: item.description };

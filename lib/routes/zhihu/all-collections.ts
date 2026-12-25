@@ -5,8 +5,8 @@ import type { DataItem, Route } from '@/types';
 import { ViewType } from '@/types';
 import cache from '@/utils/cache';
 import got from '@/utils/got';
-import md5 from '@/utils/md5';
-import { parseDate } from '@/utils/parse-date';
+import { md5 } from '@/utils/hash';
+import { parseDate } from '@/utils/time';
 
 import { generateData } from './pin/utils';
 import type { Collection, CollectionItem } from './types';
@@ -58,7 +58,7 @@ function generateCollectionItem(item: CollectionItem): DataItem & { link: string
 
 async function handler(ctx) {
     const id = ctx.req.param('id');
-    const apiPath = `https://api.zhihu.com/people/${id}/collections`;
+    const apiPath = `https://api.zhihu.com/people/${encodeURIComponent(id)}/collections`;
 
     const response = await got(apiPath, {
         headers: {
@@ -68,6 +68,7 @@ async function handler(ctx) {
     });
 
     const collections: Collection[] = response.data.data;
+
     const sessionKey = md5(config.zhihu.cookies ?? '');
 
     const allCollectionItems = await pMap(
@@ -81,6 +82,7 @@ async function handler(ctx) {
                         Referer: `https://www.zhihu.com/collection/${collection.id}`,
                     },
                 });
+
                 if (!Array.isArray(response.data.data)) {
                     throw new TypeError(`Zhihu collection ${collection.id} did not return a first-page list.`);
                 }
@@ -107,7 +109,7 @@ async function handler(ctx) {
         const data = generateCollectionItem(item);
         const previous = uniqueItems.get(data.link);
         if (previous) {
-            previous.category = [...new Set([...(previous.category ?? []), ...(data.category ?? [])])];
+            previous.category = [...new Set([...[previous.category ?? []].flat(), ...[data.category ?? []].flat()])];
         } else {
             uniqueItems.set(data.link, data);
         }

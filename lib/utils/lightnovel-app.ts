@@ -1,5 +1,4 @@
 import { Buffer } from 'node:buffer';
-import { createHash } from 'node:crypto';
 
 import { load } from 'cheerio';
 import type { Context } from 'hono';
@@ -10,9 +9,10 @@ import InvalidParameterError from '@/errors/types/invalid-parameter';
 import RejectError from '@/errors/types/reject';
 import type { Data, DataItem } from '@/types';
 import cache from '@/utils/cache';
-import md5 from '@/utils/md5';
+import { md5, sha256 } from '@/utils/hash';
 import ofetch from '@/utils/ofetch';
-import { parseDate } from '@/utils/parse-date';
+import { getRouteLimit } from '@/utils/route-limit';
+import { parseDate } from '@/utils/time';
 
 export const rootUrl = 'https://www.lightnovel.app';
 export const apiBaseUrl = 'https://api.lightnovel.life';
@@ -196,7 +196,7 @@ const isJwtValid = (token: string): boolean => {
     try {
         const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8')) as { exp?: number };
         if (typeof payload.exp === 'number') {
-            return payload.exp * 1000 > Date.now() + 3000;
+            return payload.exp * 1000 > Temporal.Now.instant().epochMilliseconds + 3000;
         }
         return true;
     } catch {
@@ -272,7 +272,7 @@ export const hashPassword = (password: string): string => {
     if (/^[a-f\d]{64}$/i.test(trimmed)) {
         return trimmed.toLowerCase();
     }
-    return createHash('sha256').update(trimmed).digest('hex');
+    return sha256(trimmed);
 };
 
 const getCommonHeaders = (deviceId: string, accessToken?: string): Record<string, string> => ({
@@ -414,7 +414,7 @@ export const invokeHubMethod = async <T>(target: string, arg: Record<string, unk
     const hubUrl = `${apiBaseUrl}/hub/api?id=${encodeURIComponent(connectionToken)}`;
 
     try {
-        await ofetch(`${hubUrl}&_=${Date.now()}`, {
+        await ofetch(`${hubUrl}&_=${Temporal.Now.instant().epochMilliseconds}`, {
             method: 'GET',
             headers,
             responseType: 'text',
@@ -438,8 +438,8 @@ export const invokeHubMethod = async <T>(target: string, arg: Record<string, unk
         });
 
         for (let attempt = 0; attempt < 3; attempt++) {
-            // eslint-disable-next-line no-await-in-loop
-            const pollResponse = await ofetch(`${hubUrl}&_=${Date.now() + attempt + 1}`, {
+            // oxlint-disable-next-line no-await-in-loop
+            const pollResponse = await ofetch(`${hubUrl}&_=${Temporal.Now.instant().epochMilliseconds + attempt + 1}`, {
                 method: 'GET',
                 headers,
                 responseType: 'text',
@@ -503,10 +503,7 @@ export const invokeHubMethod = async <T>(target: string, arg: Record<string, unk
     }
 };
 
-const parseLimit = (ctx: Context, fallback = defaultLimit): number => {
-    const requested = Number(ctx.req.query('limit'));
-    return Number.isSafeInteger(requested) && requested > 0 ? Math.min(requested, 50) : fallback;
-};
+const parseLimit = (ctx: Context, fallback = defaultLimit): number => Math.min(getRouteLimit(ctx, fallback), 50);
 
 const escapeHtml = (value: string): string => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 
@@ -545,7 +542,7 @@ const formatBookCardItem = (book: BookCardItem, rank?: number): DataItem => {
         description: metaParts.join(''),
         ...(username && { author: username }),
         ...(categories.length > 0 && { category: categories }),
-        ...(pubDate && !Number.isNaN(pubDate.getTime()) && { pubDate }),
+        ...(pubDate && { pubDate }),
         ...(cover && { image: cover }),
     };
 };
@@ -624,7 +621,7 @@ export async function getLightNovelMangaFeed(ctx: Context): Promise<Data> {
             link: `${rootUrl}/manga/${id}`,
             description: descriptionParts.join(''),
             category: ['漫画', ...(originalTitle ? [originalTitle] : [])],
-            ...(pubDate && !Number.isNaN(pubDate.getTime()) && { pubDate }),
+            ...(pubDate && { pubDate }),
             ...(cover && { image: cover }),
         };
     });
@@ -722,7 +719,7 @@ export async function getLightNovelBookFeed(ctx: Context): Promise<Data> {
             description: descParts.join(''),
             ...(author && { author }),
             ...(tags.length > 0 && { category: tags }),
-            ...(pubDate && !Number.isNaN(pubDate.getTime()) && { pubDate }),
+            ...(pubDate && { pubDate }),
             ...(cover && { image: cover }),
         };
     });

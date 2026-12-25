@@ -10,7 +10,7 @@ import pMap from 'p-map';
 import type { DataItem, Route } from '@/types';
 import cache from '@/utils/cache';
 import ofetch from '@/utils/ofetch';
-import { parseDate } from '@/utils/parse-date';
+import { parseDate } from '@/utils/time';
 
 const rootUrl = 'https://www.tribalfootball.com/';
 const apiUrl = 'https://2015.ds.lsapp.eu/pq_graphql';
@@ -20,11 +20,10 @@ type Article = {
     title: string;
     slug: string;
     content: string;
-    perex?: string;
-    publishedAt?: number;
-    editedAt?: number | null;
-    credit?: string;
-    author?: string;
+    perex: string;
+    publishedAt: number;
+    editedAt: number | null;
+    credit: string;
     images: Array<{
         url: string;
         altText?: string;
@@ -115,27 +114,28 @@ async function fetchArticle(id: string): Promise<DataItem> {
     }>(apiUrl, { query: { _hash: 'na', articleId: id, projectId } });
     const article = response.data.findCatArticleById;
     const link = new URL(`article/${article.slug}-${article.id}`, rootUrl).href;
-    const image = article.images.find((image) => image.variantTypeId === 4) ?? article.images.find((image) => image.variantTypeId === 3) ?? article.images[0];
+    const image = article.images.find((image) => image.variantTypeId === 4);
     const inlineImages = /\[image(?:\s|\])/.test(article.content) ? await fetchInlineImages(link) : new Map<string, string>();
     const content = bbobHTML(article.content, [createArticlePreset(inlineImages), escapeSourceText]);
     return {
         title: article.title,
         link,
         guid: article.id,
-        pubDate: article.publishedAt === undefined ? undefined : parseDate(article.publishedAt * 1000),
-        updated: isNullish(article.editedAt) ? undefined : parseDate(article.editedAt * 1000),
-        author: article.credit || article.author,
+        pubDate: parseDate(article.publishedAt * 1000),
+        updated: article.editedAt ? parseDate(article.editedAt * 1000) : undefined,
+        author: article.credit,
         category: article.translatedTags.map((tag) => tag.label),
         image: image?.url,
         description: renderToString(
             <>
                 {image ? <img src={image.url} alt={image.altText} /> : null}
-                {article.perex ? <p>{article.perex}</p> : null}
+                <p>{article.perex}</p>
                 {raw(content)}
             </>
         ),
     };
 }
+
 export const route: Route = {
     path: '/',
     categories: ['new-media'],
@@ -151,6 +151,7 @@ export const route: Route = {
     handler,
     url: 'tribalfootball.com/',
 };
+
 async function handler() {
     const response = await ofetch<{
         data: {
@@ -167,17 +168,11 @@ async function handler() {
     }>(apiUrl, { query: { _hash: 'nl', projectId } });
     const latest = response.data.findNewsLayoutByProjectId.sections.find((section) => section.sectionType === 'MOST_RECENT' && /^MOST RECENT\s*$/i.test(section.title));
     const items = await pMap(latest?.articles ?? [], (article) => cache.tryGet(`tribalfootball:article:v3:${article.id}`, () => fetchArticle(article.id)), { concurrency: 3, stopOnError: false });
+
     return {
         title: 'Tribal Football - Latest',
         description: 'Tribal Football - Football News, Soccer News, Transfers & Rumours',
         link: rootUrl,
         item: items,
     };
-}
-function isNullish(value: unknown): value is null | undefined {
-    return isOneOf(value, [null, undefined]);
-}
-function isOneOf<const T>(value: unknown, values: readonly T[]): value is T {
-    const candidates: readonly unknown[] = values;
-    return candidates.includes(value);
 }

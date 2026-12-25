@@ -4,7 +4,7 @@ import pMap from 'p-map';
 import type { DataItem, Route } from '@/types';
 import cache from '@/utils/cache';
 import ofetch from '@/utils/ofetch';
-import { parseDate } from '@/utils/parse-date';
+import { parseDate } from '@/utils/time';
 
 export const route: Route = {
     path: '/:type',
@@ -43,7 +43,7 @@ async function handler(ctx) {
     } else if (type === 'ux-design') {
         title = 'UX Design';
     }
-    const response = await ofetch(`${link}${type}`);
+    const response = await ofetch(`${link}${type}/`);
     const $ = load(response);
     const list = $('div.post-list .post-card')
         .toArray()

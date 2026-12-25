@@ -1,13 +1,13 @@
 import bbobHTML from '@bbob/html';
-import { isTagNode } from '@bbob/plugin-helper';
+import { isTagNode, TagNode } from '@bbob/plugin-helper';
 import presetHTML5 from '@bbob/preset-html5';
 import type { BBobCoreTagNodeTree, PresetFactory } from '@bbob/types';
 import { load } from 'cheerio';
 
 import type { Route } from '@/types';
 import got from '@/utils/got';
-import { parseDate } from '@/utils/parse-date';
 import { getRouteLimit } from '@/utils/route-limit';
+import { parseDate } from '@/utils/time';
 
 const languageCodes = {
     english: 'en',
@@ -59,7 +59,7 @@ const customPreset: PresetFactory = presetHTML5.extend((tags) => ({
             {
                 ...node,
                 content: Array.isArray(node.content)
-                    ? node.content.flatMap((item) => (isTagNode(item) && item.tag === '*' ? [{ ...item, content: [] }, ...(Array.isArray(item.content) ? item.content : [item.content ?? ''])] : [item]))
+                    ? node.content.flatMap((item) => (isTagNode(item) && item.tag === '*' ? [TagNode.create(item.tag, item.attrs, []), ...(Array.isArray(item.content) ? item.content : [item.content ?? ''])] : [item]))
                     : node.content,
             },
             helpers,
@@ -74,6 +74,7 @@ const customPreset: PresetFactory = presetHTML5.extend((tags) => ({
         },
         content: node.content,
     }),
+    img: (node, helpers, options) => (node.attrs?.src ? { tag: 'img', attrs: { src: node.attrs.src } } : tags.img(node, helpers, options)),
     video: (node, { render }) => ({
         tag: 'video',
         attrs: {
@@ -96,13 +97,14 @@ const customPreset: PresetFactory = presetHTML5.extend((tags) => ({
     }),
 }));
 
-export const handler = async (ctx) => {
+const handler = async (ctx) => {
     const { category = 'all', language = 'english' } = ctx.req.param();
     const limit = getRouteLimit(ctx, 100);
 
     const rootUrl = 'https://www.counter-strike.net';
     const apiRootUrl = 'https://store.steampowered.com';
     const cdnRootUrl = 'https://media.st.dl.eccdnx.com';
+    const clanRootUrl = 'https://clan.fastly.steamstatic.com';
     const currentUrl = new URL(`news${category && category !== 'all' ? `/${category}` : ''}${language ? `?l=${language}` : ''}`, rootUrl).href;
     const apiUrl = new URL('events/ajaxgetpartnereventspageable/', apiRootUrl).href;
 
@@ -121,7 +123,10 @@ export const handler = async (ctx) => {
         .slice(0, limit)
         .map((item) => {
             const title = item.event_name;
-            const description = bbobHTML(item.announcement_body.body, [customPreset(), swapLinebreak]);
+            const description = bbobHTML(
+                item.announcement_body.body.replaceAll(/\{STEAM_CLAN(?:_LOC)?_IMAGE\}/g, () => `${clanRootUrl}/images`),
+                [customPreset(), swapLinebreak]
+            );
             const guid = `counter-strike-news-${item.gid}`;
 
             return {

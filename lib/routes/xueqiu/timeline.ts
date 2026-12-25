@@ -3,8 +3,8 @@ import ConfigNotFoundError from '@/errors/types/config-not-found';
 import type { Route } from '@/types';
 import cache from '@/utils/cache';
 import got from '@/utils/got';
-import md5 from '@/utils/md5';
-import { parseDate } from '@/utils/parse-date';
+import { md5 } from '@/utils/hash';
+import { parseDate } from '@/utils/time';
 
 const rootUrl = 'https://xueqiu.com';
 export const route: Route = {
@@ -36,6 +36,7 @@ export const route: Route = {
 | ---- | -------- | ------------- |
 | 全部 | 关注精选 | 自定义第 1 组 |`,
 };
+
 async function handler(ctx) {
     const usergroupId = ctx.req.param('usergroup_id') ?? -1;
     if (config.xueqiu.cookies === undefined) {

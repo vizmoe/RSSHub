@@ -3,8 +3,7 @@ import pMap from 'p-map';
 import type { Data, DataItem, Route } from '@/types';
 import cache from '@/utils/cache';
 import ofetch from '@/utils/ofetch';
-import { parseDate } from '@/utils/parse-date';
-import timezone from '@/utils/timezone';
+import { parseDate } from '@/utils/time';
 
 import { getBmkgApiHeaders } from './utils';
 
@@ -50,12 +49,13 @@ async function handler(): Promise<Data> {
             const link = `${url}/${article.slug}`;
             return cache.tryGet<DataItem>(link, async () => {
                 const detail = await ofetch<NewsArticle>(`https://www.bmkg.go.id/api/content/single/${article.slug}`, { headers });
+
                 return {
                     title: detail.title,
                     link,
                     description: detail.content,
                     author: detail.author,
-                    pubDate: detail.date ? timezone(parseDate(detail.date, 'YYYY-MM-DD HH:mm:ss'), 7) : undefined,
+                    pubDate: parseDate(detail.date, 'YYYY-MM-DD HH:mm:ss', 7),
                 };
             });
         },

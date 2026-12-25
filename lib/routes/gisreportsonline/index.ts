@@ -3,7 +3,7 @@ import { load } from 'cheerio';
 import type { DataItem, Route } from '@/types';
 import cache from '@/utils/cache';
 import ofetch from '@/utils/ofetch';
-import { parseDate } from '@/utils/parse-date';
+import { parseDate } from '@/utils/time';
 
 export const route: Route = {
     path: '/:path{.+}?',
@@ -44,7 +44,7 @@ async function handler(ctx) {
                 item.pubDate = parseDate(ldjson.datePublished);
                 item.updated = parseDate(ldjson.dateModified);
                 item.author = [{ name: ldjson.author.name }];
-                item.category = ldjson.keywords.split(',');
+                item.category = ldjson.keywords?.split(',');
                 item.language = ldjson.inLanguage;
 
                 item.description = content('.entry-content.single-content')

@@ -45,7 +45,7 @@ jobs:
               env:
                   GH_TOKEN: ${{ github.token }}
                   ISSUE_NUMBER: ${{ github.event.issue.number || inputs.issue_number }}
-                  CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: 0
+                  CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK: 1
               with:
                   claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
                   github_token: ${{ secrets.GITHUB_TOKEN }}
@@ -54,7 +54,11 @@ jobs:
                   claude_args: |
                       ${{ vars.OPENCODE_MODEL && format('--model {0}', vars.OPENCODE_MODEL) || '' }}
                       ${{ vars.CLAUDE_EFFORT && format('--effort {0}', vars.CLAUDE_EFFORT) || '' }}
-                      --allowedTools "Bash(gh issue:*),Bash(gh search:*)"
+                      --allowedTools
+                          "Bash(gh issue comment:*)"
+                          "Bash(gh issue list:*)"
+                          "Bash(gh issue view:*)"
+                          "Bash(gh search:*)"
                       --disallowedTools "WebFetch,WebSearch"
                   prompt: |
                       A new issue has been created:

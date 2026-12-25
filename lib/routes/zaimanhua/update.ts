@@ -4,7 +4,7 @@ import { config } from '@/config';
 import type { Route } from '@/types';
 import cache from '@/utils/cache';
 import ofetch from '@/utils/ofetch';
-import { parseDate } from '@/utils/parse-date';
+import { parseDate } from '@/utils/time';
 
 import { renderComic } from './template/comic';
 
@@ -93,6 +93,7 @@ export const route: Route = {
 
                 const pageUrls = await cache.tryGet(`${chapterUrl}:pages`, async () => {
                     const chapterResponse = await ofetch<ChapterDetailResponse>(chapterUrl, { headers });
+
                     return chapterResponse.data.chapterInfo.page_url || [];
                 });
 

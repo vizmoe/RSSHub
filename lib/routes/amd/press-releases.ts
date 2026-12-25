@@ -4,9 +4,9 @@ import NotFoundError from '@/errors/types/not-found';
 import type { Route } from '@/types';
 import cache from '@/utils/cache';
 import ofetch from '@/utils/ofetch';
-import { parseDate } from '@/utils/parse-date';
 import { getRouteLimit } from '@/utils/route-limit';
 import parser from '@/utils/rss-parser';
+import { parseDate } from '@/utils/time';
 
 import { fetchArticle, fetchChineseNews } from './utils';
 
@@ -52,13 +52,13 @@ export const route: Route = {
     handler: async (ctx) => {
         const language = ctx.req.param('language') ?? 'en';
         if (language === 'zh-CN') {
-            const articles = await fetchChineseNews(getRouteLimit(ctx), true);
-            return { title: 'AMD 新闻稿', link: 'https://www.amd.com/zh-cn/newsroom.html', language, item: articles.map((article) => ({ ...article, pubDate: article.pubDate ? parseDate(article.pubDate) : undefined })) };
+            const item = await fetchChineseNews(getRouteLimit(ctx), true);
+            return { title: 'AMD 新闻稿', link: 'https://www.amd.com/zh-cn/newsroom.html', language, item };
         }
         if (language !== 'en') {
             throw new NotFoundError('Unsupported language. Use en or zh-CN.');
         }
-        const response = await ofetch(`${rootUrl}/rss`, { responseType: 'text' });
+        const response = await ofetch(`${rootUrl}/rss`);
         const feed = await parser.parseString(response);
 
         return {
@@ -68,13 +68,17 @@ export const route: Route = {
             language: 'en',
             item: await pMap(
                 feed.items.slice(0, getRouteLimit(ctx)),
-                async (item) => ({
-                    title: item.title!,
-                    link: item.link,
-                    description: (await cache.tryGet(item.link!, () => fetchArticle(item.link!))).description,
-                    pubDate: item.pubDate ? parseDate(item.pubDate) : undefined,
-                    category: item.categories,
-                }),
+                (item) =>
+                    cache.tryGet(item.link!, async () => {
+                        const article = await fetchArticle(item.link!);
+                        return {
+                            title: item.title!,
+                            link: item.link,
+                            description: article.description,
+                            pubDate: parseDate(item.pubDate!),
+                            category: item.categories,
+                        };
+                    }),
                 { concurrency: 3 }
             ),
         };

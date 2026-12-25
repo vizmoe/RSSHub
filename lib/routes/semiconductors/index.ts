@@ -8,12 +8,12 @@ import type { Data, DataItem, Language, Route } from '@/types';
 import { ViewType } from '@/types';
 import cache from '@/utils/cache';
 import ofetch from '@/utils/ofetch';
-import { parseDate } from '@/utils/parse-date';
 import { getRouteLimit } from '@/utils/route-limit';
+import { parseDate } from '@/utils/time';
 
 import { renderDescription } from './templates/description';
 
-export const handler = async (ctx: Context): Promise<Data> => {
+const handler = async (ctx: Context): Promise<Data> => {
     const { category = 'news-events/latest-news' } = ctx.req.param();
     const limit = getRouteLimit(ctx, 12);
 
@@ -82,17 +82,17 @@ export const handler = async (ctx: Context): Promise<Data> => {
                 const detailResponse = await ofetch(item.link!);
                 const $$: CheerioAPI = load(detailResponse);
 
-                const title: string = $$('main#main h1').last().text();
+                const title: string = $$('main#main h1').text();
                 const author = $$('main#main > p')
                     .first()
                     .text()
-                    .match(/^\s*by\s+(.+)/i)?.[1]
-                    .trim();
+                    .match(/^\s*by\s+(.+)/i)?.[1];
 
                 $$('main#main')
                     .contents()
                     .filter((_, node) => node.type === 'text' && /^\s*(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday),\s+[A-Z]{3}\s+\d{1,2},\s+\d{4},\s+\d{1,2}:\d{2}(?:am|pm)\s*$/i.test(node.data))
                     .remove();
+
                 $$('h1').remove();
                 $$('main#main').contents().first().remove();
                 $$('main#main p').first().remove();

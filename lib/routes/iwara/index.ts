@@ -3,8 +3,9 @@ import InvalidParameterError from '@/errors/types/invalid-parameter';
 import type { Route } from '@/types';
 import cache from '@/utils/cache';
 import ofetch from '@/utils/ofetch';
+import { parseDate } from '@/utils/time';
 
-import { apiRootUrl, parseCreatedAt, parseThumbnail, rootUrl, typeMap } from './utils';
+import { apiRootUrl, parseThumbnail, rootUrl, typeMap } from './utils';
 
 const apiUrlMap = {
     video: `${apiRootUrl}/videos`,
@@ -28,6 +29,7 @@ export const route: Route = {
 
 async function handler(ctx) {
     const { username, type = 'video' } = ctx.req.param();
+
     if (!Object.hasOwn(apiUrlMap, type)) {
         throw new InvalidParameterError('Invalid content type. Use video or image.');
     }
@@ -61,9 +63,9 @@ async function handler(ctx) {
         title: item.title,
         author: username,
         link: `${rootUrl}/${type}/${item.id}${item.slug ? `/${item.slug}` : ''}`,
-        category: item.tags?.map((i) => i.id) || [],
+        category: item.tags.map((i) => i.id),
         description: parseThumbnail(type, item),
-        pubDate: parseCreatedAt(item.createdAt),
+        pubDate: parseDate(item.createdAt),
     }));
 
     return {

@@ -5,7 +5,8 @@ import type { Data, DataItem, Language, Route } from '@/types';
 import { ViewType } from '@/types';
 import cache from '@/utils/cache';
 import ofetch from '@/utils/ofetch';
-import { parseDate } from '@/utils/parse-date';
+import { getRouteLimit } from '@/utils/route-limit';
+import { parseDate } from '@/utils/time';
 
 const baseUrl = 'https://herdr.dev';
 const targetUrl = `${baseUrl}/blog/`;
@@ -37,8 +38,7 @@ export const route: Route = {
 };
 
 async function handler(ctx) {
-    const requestedLimit = Math.trunc(Number(ctx.req.query('limit')));
-    const limit = Number.isFinite(requestedLimit) && requestedLimit > 0 ? requestedLimit : 20;
+    const limit = getRouteLimit(ctx, 20);
 
     const response = await ofetch(targetUrl);
     const $ = load(response);
@@ -72,16 +72,16 @@ async function handler(ctx) {
                 const detail = await ofetch(entry.link!);
                 const $$ = load(detail);
                 const article = $$('article.article-body').first();
+                const title = article.find('h1').first().text() || entry.title;
                 const published = article.find('time').first().attr('datetime') || article.find('time').first().text();
                 const author = article.find('.author-name').first().text() || undefined;
                 const image = $$('meta[property="og:image"]').attr('content');
-                const content = article.clone();
-                content.find('.article-meta, h1, .article-rule, .author-card').remove();
+                article.find('.article-meta, h1, .article-rule, .author-card').remove();
 
                 return {
-                    title: article.find('h1').first().text() || entry.title,
+                    title,
                     link: entry.link,
-                    description: content.html() ?? undefined,
+                    description: article.html() ?? undefined,
                     pubDate: published ? parseDate(published) : entry.pubDate,
                     author,
                     image,

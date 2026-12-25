@@ -1,11 +1,11 @@
-import MarkdownIt from 'markdown-it';
 import pMap from 'p-map';
 
 import type { DataItem, Route } from '@/types';
 import cache from '@/utils/cache';
 import got from '@/utils/got';
-import { parseDate } from '@/utils/parse-date';
+import MarkdownIt from '@/utils/markdown-it';
 import { getRouteLimit } from '@/utils/route-limit';
+import { parseDate } from '@/utils/time';
 
 import { renderDescription } from './templates/desc';
 
@@ -70,6 +70,7 @@ async function handler(ctx) {
                 const content = data.Data.ReadMeContent;
                 return { content: md.render(content) };
             });
+
             return { ...item, description: renderDescription({ coverImage, description: item.description ?? undefined, md: body.content }) };
         },
         { concurrency: 3 }

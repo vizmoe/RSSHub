@@ -4,9 +4,11 @@ import { ChannelPrivateError } from 'teleproto/errors/index.js';
 import { returnBigInt } from 'teleproto/Helpers.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { config } from '@/config';
 import { route as channelRoute } from '@/routes/telegram/channel';
 import handler from '@/routes/telegram/tglib/channel';
 import { getClient } from '@/routes/telegram/tglib/client';
+import { md5 } from '@/utils/hash';
 import ofetch from '@/utils/ofetch';
 import { getTelegramMessageLink, parseTelegramMessageId } from '@/utils/telegram-message';
 
@@ -141,17 +143,39 @@ describe('Telegram API channel forwards', () => {
     });
 
     it.each([
-        ['https://feeds.example/rss/telegram/channel/public_channel?key=secret&limit=5', undefined, 'https://feeds.example/rss/telegram/media/public_channel/100?key=secret'],
-        ['https://feeds.example/telegram/channel/public_channel?code=signed&limit=5', '/rss/', 'https://feeds.example/rss/telegram/media/public_channel/100?code=signed'],
-    ])('preserves public media URLs for forwarded posts from %s', async (url, forwardedPrefix, expectedMediaUrl) => {
+        ['https://feeds.example/rss/telegram/channel/public_channel?key=secret&limit=5', undefined],
+        ['https://feeds.example/telegram/channel/public_channel?code=signed&limit=5', '/rss/'],
+    ])('keeps requester credentials out of media URLs and signs media paths when ACCESS_KEY is set (%s)', async (url, forwardedPrefix) => {
         client.getMessages.mockResolvedValue([message(100, 'Forwarded photo', true, true)]);
-        const requestContext = { req: { ...ctx.req, url, header: () => forwardedPrefix } } as unknown as Context;
+        const requestContext = {
+            req: {
+                param: ctx.req.param,
+                url,
+                header: () => forwardedPrefix,
+            },
+        } as unknown as Context;
+        const previousAccessKey = config.accessKey;
 
-        const feed = await handler(requestContext);
+        try {
+            config.accessKey = '';
+            const publicFeed = await handler(requestContext);
 
-        expect(feed.item[0]).toMatchObject({ link: 'https://t.me/public_channel/100', guid: 'https://t.me/public_channel/100' });
-        expect(feed.item[0].description).toContain(`<img src="${expectedMediaUrl}"`);
-        expect(feed.item[0].description).not.toContain('limit=');
+            expect(publicFeed.item[0]).toMatchObject({ link: 'https://t.me/public_channel/100', guid: 'https://t.me/public_channel/100' });
+            expect(publicFeed.item[0].description).toContain('<img src="https://feeds.example/rss/telegram/media/public_channel/100"');
+            expect(publicFeed.item[0].description).not.toContain('key=');
+            expect(publicFeed.item[0].description).not.toContain('code=');
+            expect(publicFeed.item[0].description).not.toContain('limit=');
+
+            config.accessKey = 'instance-secret';
+            const expectedCode = md5('/telegram/media/public_channel/100instance-secret');
+            const protectedFeed = await handler(requestContext);
+
+            expect(protectedFeed.item[0].description).toContain(`<img src="https://feeds.example/rss/telegram/media/public_channel/100?code=${expectedCode}"`);
+            expect(protectedFeed.item[0].description).not.toContain('key=secret');
+            expect(protectedFeed.item[0].description).not.toContain('code=signed');
+        } finally {
+            config.accessKey = previousAccessKey;
+        }
     });
 
     it('still reports failures while reading the subscribed channel history', async () => {

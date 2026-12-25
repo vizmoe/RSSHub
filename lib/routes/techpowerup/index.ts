@@ -4,7 +4,7 @@ import pMap from 'p-map';
 import type { DataItem, Language, Route } from '@/types';
 import cache from '@/utils/cache';
 import ofetch from '@/utils/ofetch';
-import { parseDate } from '@/utils/parse-date';
+import { parseDate } from '@/utils/time';
 
 import { baseUrl, fixImages, parseReviews } from './utils';
 
@@ -53,12 +53,15 @@ async function handler() {
             const detail = await cache.tryGet(`techpowerup:detail-fields:v1:${item.link}`, async (): Promise<Partial<DataItem>> => {
                 const response = await ofetch(item.link);
                 const $ = load(response);
+
                 fixImages($);
+
                 if (item.link.includes('/review/')) {
                     const detail: Partial<DataItem> = {};
                     await parseReviews($, detail);
                     return detail;
                 }
+
                 return {
                     description: $('.newspost .text').html(),
                     category: $('.tags li a')
@@ -66,7 +69,7 @@ async function handler() {
                         .map((tag) => $(tag).text()),
                 };
             });
-            return { ...item, ...detail, pubDate: detail.pubDate ?? item.pubDate, category: [...new Set([...item.category, ...(detail.category ?? [])])] };
+            return { ...item, ...detail, pubDate: detail.pubDate ?? item.pubDate, category: [...new Set([...[item.category].flat(), ...[detail.category ?? []].flat()])] };
         },
         { concurrency: 3 }
     );

@@ -6,8 +6,8 @@ import InvalidParameterError from '@/errors/types/invalid-parameter';
 import type { Route } from '@/types';
 import cache from '@/utils/cache';
 import got from '@/utils/got';
-import { parseDateInTimezone } from '@/utils/parse-date-in-timezone';
 import { getRouteLimit } from '@/utils/route-limit';
+import { parseDate } from '@/utils/time';
 
 export const route: Route = {
     path: '/news/:category?',
@@ -56,13 +56,11 @@ async function handler(ctx) {
     const items = list.data.map((item) => {
         const description = renderToString(
             <>
-                {item._embedded['wp:featuredmedia']?.length
-                    ? item._embedded['wp:featuredmedia'].map((media) => (
-                          <figure>
-                              <img src={media.source_url} />
-                          </figure>
-                      ))
-                    : null}
+                {item.jetpack_featured_media_url ? (
+                    <figure>
+                        <img src={item.jetpack_featured_media_url} />
+                    </figure>
+                ) : null}
                 {item.content.rendered ? raw(item.content.rendered) : null}
             </>
         );
@@ -70,7 +68,7 @@ async function handler(ctx) {
             title: item.title.rendered,
             link: item.link,
             // WordPress date_gmt is UTC even when its string omits the Z suffix.
-            pubDate: item.date_gmt ? parseDateInTimezone(item.date_gmt, 0) : undefined,
+            pubDate: item.date_gmt ? parseDate(item.date_gmt, 0) : undefined,
             description,
             category: item._embedded['wp:term'][0].map((term) => term.name) ?? [],
         };

@@ -2,10 +2,11 @@ import { load } from 'cheerio';
 import { renderToString } from 'hono/jsx/dom/server';
 import pMap from 'p-map';
 
+import { config } from '@/config';
 import type { Route } from '@/types';
 import cache from '@/utils/cache';
 import ofetch from '@/utils/ofetch';
-import { parseDate } from '@/utils/parse-date';
+import { parseDate } from '@/utils/time';
 
 const renderMedia = (media) => {
     const video = {
@@ -92,7 +93,7 @@ export const route: Route = {
         });
 
         const handledTypes = new Set(['HeadlineNews', 'Story', 'Columnist', 'Recap', 'Media', 'Shortstop']);
-        const list: Array<{ title: string; link: string; author?: string; pubDate?: Date; description: string }> = response.feed
+        const list: Array<{ title: string; link: string; author?: string; pubDate?: Temporal.Instant; description: string }> = response.feed
             .filter((item) => handledTypes.has(item.data.now[0].type))
             .map((item) => {
                 const itemDetail = item.data.now[0];
@@ -102,7 +103,7 @@ export const route: Route = {
                     title: itemDetail.headline,
                     link: itemDetail.links.web.href,
                     author: itemDetail.byline,
-                    pubDate: item.date ? parseDate(item.date) : undefined,
+                    pubDate: parseDate(item.date),
                     // for videos and shortstops, no need to extract full text below
                     description: itemType === 'Media' ? renderMedia(itemDetail.video[0]) : itemType === 'Shortstop' ? itemDetail.headline : '',
                 };
@@ -119,20 +120,21 @@ export const route: Route = {
                         const article = await ofetch(articleUrl.href, {
                             headers: {
                                 accept: 'application/json',
+                                // a browser User-Agent can get an empty AWS WAF challenge
+                                'user-agent': config.trueUA,
                             },
                         });
 
                         if (typeof article === 'string') {
                             const $ = load(article);
-                            const content = $('.Story__Body');
-                            if (!content.length) {
-                                throw new Error(`ESPN did not return the article body for ${item.link}`);
-                            }
-                            item.description = content.html() ?? '';
+                            // cricket recaps use the .article-body layout
+                            $('.article-meta, .content-reactions').remove();
+                            item.description = $('.Story__Body, .article-body').html() ?? '';
                             return item;
                         }
 
-                        const $ = load(article.content.story, null, false);
+                        // placeholders such as <photo1> have no end tag and would swallow the text after them
+                        const $ = load(article.content.story.replaceAll(/<((?:photo|video|inline)\d+|alsosee)>/g, '<$1></$1>'), null, false);
                         $('*').each((_, ele) => {
                             if (ele.nodeType !== 1) {
                                 return;
@@ -147,7 +149,7 @@ export const route: Route = {
 
                             const mediaType = name.match(mediaPattern)![1] === 'photo' ? 'images' : 'video';
                             const mediaIndex = Number.parseInt(name.match(mediaPattern)![2]) - 1;
-                            const media = article.content[mediaType][mediaIndex];
+                            const media = article.content[mediaType]?.[mediaIndex];
                             if (media) {
                                 $(ele).replaceWith(renderMedia(media));
                             } else {

@@ -4,8 +4,7 @@ import pMap from 'p-map';
 import type { DataItem, Route } from '@/types';
 import cache from '@/utils/cache';
 import got from '@/utils/got';
-import { parseDate } from '@/utils/parse-date';
-import timezone from '@/utils/timezone';
+import { parseDate } from '@/utils/time';
 
 import { renderOutlink } from './templates/outlink';
 
@@ -66,9 +65,10 @@ async function handler(ctx) {
             title: $(item).find('h3 > a.title').text(),
             author: $(item).find('a.author').text().trim(),
             link: new URL($(item).find('h3.title > a.title').attr('href')!, rootUrl).href.replace(/(https:\/\/lvv2\.com.*?)\/title.*/, '$1'),
-            pubDate: timezone(parseDate($(item).find('a.dateline > time').attr('datetime')!), 8),
+            pubDate: parseDate($(item).find('a.dateline > time').attr('datetime')!, 8),
         }))
-        .filter((item) => item.title !== '');
+        .filter((item) => item.title !== '')
+        .filter((item, index, items) => items.findIndex((candidate) => candidate.link === item.link) === index);
 
     const items = await pMap(
         list,
@@ -78,12 +78,14 @@ async function handler(ctx) {
                     ? await cache.tryGet(`lvv2:article:${item.link}`, async () => {
                           const articleResponse = await got(item.link);
                           const article = load(articleResponse.data);
+
                           return article('#_tl_editor')
                               .html()!
                               .replaceAll(/src=["'|]data.*?["'|]/g, '')
                               .replaceAll(/(<img.*?)data-src(.*?>)/g, '$1src$2');
                       })
                     : renderOutlink(item.link!);
+
             return { ...item, description };
         },
         { concurrency: 3 }

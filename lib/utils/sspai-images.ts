@@ -1,7 +1,7 @@
 import { load } from 'cheerio';
 
 import { config } from '@/config';
-import md5 from '@/utils/md5';
+import { md5 } from '@/utils/hash';
 
 const imageHosts = new Set(['cdnfile.sspai.com', 'cdn.sspai.com']);
 
@@ -33,7 +33,7 @@ export function proxySspaiImages(html: string, instanceUrl: URL): string {
         }
 
         // The entire upstream URL is in the path so access codes authorize one image only.
-        const path = `/api/sspai/image/${Buffer.from(upstream.href).toString('base64url')}`;
+        const path = `/api/sspai/image/${Buffer.from(upstream.href).toBase64({ alphabet: 'base64url', omitPadding: true })}`;
         const url = new URL(path, instanceUrl);
         if (config.accessKey) {
             url.searchParams.set('code', md5(path + config.accessKey));

@@ -1,9 +1,9 @@
 import { load } from 'cheerio';
 
 import type { DataItem, Route } from '@/types';
-import { parseDate } from '@/utils/parse-date';
 import type { Page } from '@/utils/playwright';
 import { getPlaywrightPage } from '@/utils/playwright';
+import { parseDate } from '@/utils/time';
 
 const configurePage = async (page: Page) => {
     await page.route('**/*', async (route) => {
@@ -38,6 +38,7 @@ async function handler(ctx) {
         gotoConfig: { waitUntil: 'domcontentloaded' },
         onBeforeLoad: configurePage,
     });
+
     try {
         const viewDetailsButton = '#st_App_View_Details';
         await page.waitForSelector(viewDetailsButton);

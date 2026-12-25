@@ -1,7 +1,7 @@
 import type { Route } from '@/types';
 import got from '@/utils/got';
-import { parseDate } from '@/utils/parse-date';
 import { getRouteLimit } from '@/utils/route-limit';
+import { parseDate } from '@/utils/time';
 
 export const route: Route = {
     path: '/user/:username',
@@ -29,6 +29,7 @@ export const route: Route = {
 
 async function handler(ctx) {
     const username = ctx.req.param('username');
+
     const limit = Math.min(getRouteLimit(ctx, 50), 50);
 
     const user = (

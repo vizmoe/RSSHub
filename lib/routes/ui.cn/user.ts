@@ -3,7 +3,7 @@ import type { Context } from 'hono';
 
 import type { Route } from '@/types';
 import ofetch from '@/utils/ofetch';
-import { parseDate } from '@/utils/parse-date';
+import { parseDate } from '@/utils/time';
 
 export const route: Route = {
     path: '/user/:id',
@@ -14,18 +14,22 @@ export const route: Route = {
     maintainers: ['WenryXu'],
     handler,
 };
+
 async function handler(ctx: Context) {
     const { id } = ctx.req.param();
     const link = `https://i.ui.cn/ucenter/${id}.html`;
+
     const response = await ofetch(link);
     const $ = load(response);
     const name = $('.person_name').text();
     const intro = $('.person_intro').text();
+
     const data = await ofetch(`https://i.ui.cn/index.php/Uweb/Api/projectlst?uid=${id}&type=&size=12&page=0`, {
         headers: {
             Referer: link,
         },
     });
+
     return {
         title: `${name} 的设计作品 - UI 中国`,
         link,
@@ -37,7 +41,7 @@ async function handler(ctx: Context) {
                 description: `<img src="${item.picurl}">`,
                 link: `https://www.ui.cn/detail/${item.id}.html`,
                 guid: String(item.id),
-                pubDate: pubDate && !Number.isNaN(pubDate.getTime()) ? pubDate : undefined,
+                pubDate,
                 category: item.tags?.split(','),
                 image: item.picurl,
             };

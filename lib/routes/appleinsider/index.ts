@@ -3,9 +3,9 @@ import { load } from 'cheerio';
 import type { DataItem, Route } from '@/types';
 import cache from '@/utils/cache';
 import got from '@/utils/got';
-import { parseDate } from '@/utils/parse-date';
 import { getRouteLimit } from '@/utils/route-limit';
 import parser from '@/utils/rss-parser';
+import { parseDate } from '@/utils/time';
 
 export const route: Route = {
     path: '/:category?',
@@ -54,8 +54,8 @@ async function handler(ctx) {
                     title: item.title ?? '',
                     link: link.href,
                     description: item.content,
-                    author: item.creator ?? item.author,
-                    pubDate: item.isoDate ? parseDate(item.isoDate) : undefined,
+                    author: item.creator,
+                    pubDate: item.isoDate,
                 };
             }),
         };
@@ -68,11 +68,11 @@ async function handler(ctx) {
 
     const $ = load(response.data);
 
-    let items = $(`${category === '' ? '#news-river ' : ''}.river`)
+    let items = $('.river .river-article h2 a')
         .slice(0, limit)
         .toArray()
         .map((item): DataItem => {
-            const $item = $(item).find('a').first();
+            const $item = $(item);
 
             return {
                 title: $item.text(),
@@ -90,14 +90,11 @@ async function handler(ctx) {
 
                 const content = load(detailResponse.data);
 
-                content('#article-social').next().remove();
-                content('#article-hero, #article-social').remove();
-                content('.deals-widget').remove();
-
-                item.title = content('.h1-adjust').text();
-                item.author = content('.avatar-link a').attr('title');
-                item.pubDate = parseDate(content('time').first().attr('datetime')!);
-                item.description = content('header').next('.row').html();
+                item.author = content('#post .byline').text();
+                // the time element has an empty or wrong datetime, reviews nest theirs in a Product
+                const ldjson = JSON.parse(content('script[type="application/ld+json"]').first().text());
+                item.pubDate = parseDate((ldjson.review ?? ldjson).datePublished);
+                item.description = content('#post .article-body').html();
 
                 return item;
             })

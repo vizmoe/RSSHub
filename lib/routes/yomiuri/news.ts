@@ -4,8 +4,7 @@ import pMap from 'p-map';
 import type { DataItem, Route } from '@/types';
 import cache from '@/utils/cache';
 import got from '@/utils/got';
-import { parseDate } from '@/utils/parse-date';
-import timezone from '@/utils/timezone';
+import { parseDate } from '@/utils/time';
 
 export const route: Route = {
     path: '/:category?',
@@ -54,30 +53,7 @@ function resolveLink(href: string | undefined, baseUrl: string) {
     if (!href) {
         return;
     }
-    try {
-        const link = new URL(href, baseUrl);
-        if (link.protocol === 'http:' || link.protocol === 'https:') {
-            return link.href;
-        }
-    } catch {
-        return;
-    }
-}
-
-function parseArticleDate(value: string | undefined) {
-    const match = value?.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})?$/);
-    if (!match) {
-        return;
-    }
-    const [, year, month, day, hour, minute, second = '0', offset] = match;
-    const calendar = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day)));
-    if (calendar.getUTCFullYear() !== Number(year) || calendar.getUTCMonth() !== Number(month) - 1 || calendar.getUTCDate() !== Number(day) || Number(hour) > 23 || Number(minute) > 59 || Number(second) > 59) {
-        return;
-    }
-    const date = parseDate(value!);
-    if (Number.isFinite(date.getTime())) {
-        return offset ? date : timezone(date, 9);
-    }
+    return new URL(href, baseUrl).href;
 }
 
 async function handler(ctx) {
@@ -97,28 +73,28 @@ async function handler(ctx) {
                 const a = $item.find('h3 a');
                 return {
                     title: a.text(),
-                    link: resolveLink(a.attr('href'), url),
-                    pubDate: parseArticleDate($item.find('time').attr('datetime')),
+                    link: `https://www.yomiuri.co.jp${a.attr('href')}`,
+                    pubDate: parseDate($item.find('time').attr('datetime')!, 9),
                     locked: $item.find('.icon-locked').length,
                 };
-            })
-            .filter((item) => item.link);
+            });
     } else {
-        $('.p-category-reading-recommend').remove();
-        list = $('.layout-contents__main .c-list-title')
+        const latest = $('.p-category-organization__contents > .list > .item, .p-category-time-series__contents > .list > .item');
+        // the education page has no list of its latest articles, only one block per topic
+        const articles = (latest.length ? latest : $('.p-category-groups .item'))
             .toArray()
             .map((item) => {
                 const $item = $(item);
                 const a = $item.find('h3 a');
-                const parent = $item.parent();
                 return {
                     title: a.text(),
                     link: resolveLink(a.attr('href'), url),
-                    pubDate: parseArticleDate(parent.find('time').attr('datetime')),
-                    locked: parent.find('.c-list-member-only').length,
+                    pubDate: parseDate($item.find('time').attr('datetime')!, 9),
+                    locked: $item.find('[data-icon-type="key-locked"]').length,
                 };
             })
             .filter((item) => item.link);
+        list = new Map(articles.map((item) => [item.link, item])).values().toArray();
     }
 
     const items = await pMap(
@@ -133,6 +109,7 @@ async function handler(ctx) {
                 const response = await got(item.link);
                 const $ = load(response.data);
                 const mainContent = $('.p-main-contents');
+
                 const author = $('.article-author__item')
                     .toArray()
                     .map((author) => ({ name: $(author).text().trim() }))
@@ -143,12 +120,12 @@ async function handler(ctx) {
                 return {
                     description: mainContent.html(),
                     author: author.length ? author : undefined,
-                    pubDate: parseArticleDate($('meta[property="article:published_time"]').attr('content')),
-                    updated: parseArticleDate($('meta[property="article:modified_time"]').attr('content')),
-                    category: $('.p-header-category__breadcrumbs li a').last().text() || $('.p-header-category-breadcrumbs li a').last().text() || undefined,
+                    pubDate: parseDate($('meta[property="article:published_time"]').attr('content')!),
+                    updated: parseDate($('meta[property="article:modified_time"]').attr('content')!),
+                    category: $('.p-header-category__breadcrumbs li a').last().text(),
                 };
             });
-            return { ...item, ...article, pubDate: article.pubDate ?? item.pubDate, title: article.category ? `[${article.category}] ${item.title}` : item.title };
+            return { ...item, ...article, title: `[${article.category}] ${item.title}` };
         },
         { concurrency: 3, stopOnError: false }
     );

@@ -5,7 +5,7 @@ import type { DataItem, Route } from '@/types';
 import { ViewType } from '@/types';
 import cache from '@/utils/cache';
 import ofetch from '@/utils/ofetch';
-import { parseDate } from '@/utils/parse-date';
+import { parseDate } from '@/utils/time';
 
 export const route: Route = {
     path: '/podcast/:id',
@@ -31,16 +31,19 @@ export const route: Route = {
     handler,
     url: 'xiaoyuzhoufm.com/',
 };
+
 async function handler(ctx) {
     const id = ctx.req.param('id');
     let link;
     let response;
     let $;
     let pageData;
+
     // First try podcast URL, if that fails try episode URL
     try {
         link = `https://www.xiaoyuzhoufm.com/podcast/${id}`;
         response = await ofetch(link);
+
         $ = load(response);
         pageData = JSON.parse($('#__NEXT_DATA__').text());
     } catch (error) {
@@ -50,55 +53,58 @@ async function handler(ctx) {
             throw error;
         }
     }
+
     if (!pageData?.props?.pageProps?.podcast?.episodes) {
         // Try as episode instead
         link = `https://www.xiaoyuzhoufm.com/episode/${id}`;
         response = await ofetch(link);
+
         $ = load(response);
         const podcastLink = $('a[href^="/podcast/"].name').attr('href');
+
         if (podcastLink) {
             const podcastId = podcastLink.split('/').pop();
             link = `https://www.xiaoyuzhoufm.com/podcast/${podcastId}`;
             response = await ofetch(link);
+
             $ = load(response);
             pageData = JSON.parse($('#__NEXT_DATA__').text());
         }
     }
+
     if (!pageData?.props?.pageProps?.podcast?.episodes) {
         throw new Error('Xiaoyuzhou did not return podcast data for this podcast or episode ID.');
     }
+
     const episodes: Array<
         DataItem & {
             link: string;
             eid: string;
         }
-    > = pageData.props.pageProps.podcast.episodes.map((item) => {
-        const pubDate = !isNullish(item.pubDate) && String(item.pubDate).trim() ? parseDate(item.pubDate) : undefined;
-        return {
-            title: item.title,
-            enclosure_url: item.enclosure.url,
-            itunes_duration: item.duration,
-            enclosure_type: 'audio/mpeg',
-            link: `https://www.xiaoyuzhoufm.com/episode/${item.eid}`,
-            eid: item.eid,
-            pubDate: pubDate && Number.isFinite(pubDate.getTime()) ? pubDate : undefined,
-            itunes_item_image: (item.image || item.podcast?.image)?.smallPicUrl,
-        };
-    });
+    > = pageData.props.pageProps.podcast.episodes.map((item) => ({
+        title: item.title,
+        enclosure_url: item.enclosure.url,
+        itunes_duration: item.duration,
+        enclosure_type: 'audio/mpeg',
+        link: `https://www.xiaoyuzhoufm.com/episode/${item.eid}`,
+        eid: item.eid,
+        pubDate: parseDate(item.pubDate),
+        itunes_item_image: (item.image || item.podcast?.image)?.smallPicUrl,
+    }));
     const items = await pMap(
         episodes,
-        ({ eid, ...item }) =>
-            mapResolvedValue(
-                cache.tryGet(`xiaoyuzhou:podcast:content:v2:${item.link}`, async () => {
-                    const episodeLink = `https://www.xiaoyuzhoufm.com/_next/data/${pageData.buildId}/episode/${eid}.json`;
-                    const response = await ofetch(episodeLink);
-                    const episodeItem = response.pageProps.episode;
-                    return { description: episodeItem.shownotes || episodeItem.description || '' };
-                }),
-                (detail) => ({ ...item, ...detail })
-            ),
+        async ({ eid, ...item }) => {
+            const detail = await cache.tryGet(`xiaoyuzhou:podcast:content:v2:${item.link}`, async () => {
+                const episodeLink = `https://www.xiaoyuzhoufm.com/_next/data/${pageData.buildId}/episode/${eid}.json`;
+                const response = await ofetch(episodeLink);
+                const episodeItem = response.pageProps.episode;
+                return { description: episodeItem.shownotes || episodeItem.description };
+            });
+            return { ...item, ...detail };
+        },
         { concurrency: 3, stopOnError: false }
     );
+
     return {
         title: pageData.props.pageProps.podcast.title,
         link: `https://www.xiaoyuzhoufm.com/podcast/${pageData.props.pageProps.podcast.pid}`,
@@ -108,11 +114,4 @@ async function handler(ctx) {
         item: items,
         description: pageData.props.pageProps.podcast.description,
     };
-}
-async function mapResolvedValue<T, U>(promise: Promise<T>, mapper: (value: T) => U | Promise<U>): Promise<U> {
-    const value = await promise;
-    return mapper(value);
-}
-function isNullish(value: unknown): value is null | undefined {
-    return value === null || value === undefined;
 }

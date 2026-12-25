@@ -6,14 +6,13 @@ import type { DataItem } from '@/types';
 import cache from '@/utils/cache';
 import got from '@/utils/got';
 import { PRESETS } from '@/utils/header-generator';
-import { parseDate } from '@/utils/parse-date';
+import { parseDate } from '@/utils/time';
 
 function parseArticleDate(value?: string) {
     if (!value?.trim()) {
         return;
     }
-    const date = parseDate(value);
-    return Number.isNaN(date.getTime()) ? undefined : date;
+    return parseDate(value);
 }
 function mediaAttributes(attributes: Record<string, string>, names = ['src', 'alt', 'width', 'height']) {
     return Object.fromEntries(names.filter((name) => attributes[name] !== undefined).map((name) => [name, attributes[name]]));
@@ -34,19 +33,24 @@ const parseArticle = async (
         });
         const html = response.data;
         const $ = load(html);
+
         // Summary
         const summary = $('head > meta[name="description"]').attr('content');
+
         // Metadata (categories & updatedAt)
         const updatedAt = $('meta[itemprop="dateModified"]').attr('content');
         const publishedAt = $('meta[itemprop="datePublished"]').attr('content');
         const author = $('.author > a[rel="author"]').text();
+
         const categories = $('meta[name="keywords"]')
             .attr('content')
             ?.split(',')
             .map((c) => c.trim())
             .filter(Boolean);
+
         const article = $('article');
         const subtitle = $('h2.sub-head').html();
+
         // Authors
         article.find('.bylineWrap').remove();
         // Preserve optional media attributes without interpolating them into HTML.
@@ -65,9 +69,11 @@ const parseArticle = async (
         article.find('amp-img').each((_, element) => {
             $(element).replaceWith($('<img>').attr(mediaAttributes(element.attribs)));
         });
+
         article.find('amp-iframe').each((_, element) => {
             $(element).replaceWith($('<iframe>').attr(mediaAttributes(element.attribs, ['src', 'width', 'height'])));
         });
+
         // Remove unwanted DOMs
         const unwantedElementSelectors = ['amp-ad', '.wsj-ad', 'h1', 'h2.sub-head', '.zonedModule', '.snippet', '.newsletter-inset'];
         for (const selector of unwantedElementSelectors) {
@@ -75,6 +81,7 @@ const parseArticle = async (
                 $(e).remove();
             });
         }
+
         // Paywall
         article.find('.paywall').each((i, e) => {
             // Caption follows, no need to handle caption
@@ -82,6 +89,7 @@ const parseArticle = async (
             $(e).remove();
         });
         const description = renderToString(<WsjDescription subtitle={subtitle ?? undefined} article={article.html() ?? undefined} />);
+
         return {
             pubDate: parseArticleDate(publishedAt),
             updated: parseArticleDate(updatedAt),
@@ -92,7 +100,9 @@ const parseArticle = async (
         };
     })),
 });
+
 export { parseArticle };
+
 const WsjDescription = ({ subtitle, article }: { subtitle?: string; article?: string }) => (
     <div>
         {subtitle ? raw(subtitle) : null}

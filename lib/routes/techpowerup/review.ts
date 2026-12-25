@@ -4,7 +4,7 @@ import pMap from 'p-map';
 import type { DataItem, Language, Route } from '@/types';
 import cache from '@/utils/cache';
 import ofetch from '@/utils/ofetch';
-import { parseDate } from '@/utils/parse-date';
+import { parseDate } from '@/utils/time';
 
 import { baseUrl, fixImages, parseReviews } from './utils';
 
@@ -77,7 +77,9 @@ async function handler(ctx) {
             const detail = await cache.tryGet(`techpowerup:detail-fields:v1:${item.link}`, async (): Promise<Partial<DataItem>> => {
                 const response = await ofetch(item.link);
                 const $ = load(response);
+
                 fixImages($);
+
                 const detail: Partial<DataItem> = {};
                 await parseReviews($, detail);
                 return detail;

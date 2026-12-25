@@ -13,10 +13,6 @@ const languages = {
         rootUrl: 'https://www.aljazeera.net',
         rssUrl: 'rss',
     },
-    chinese: {
-        rootUrl: 'https://chinese.aljazeera.net',
-        rssUrl: undefined,
-    },
     english: {
         rootUrl: 'https://www.aljazeera.com',
         rssUrl: 'xml/rss/all.xml',
@@ -45,14 +41,12 @@ export const route: Route = {
     },
     description: `Language
 
-| Arabic | Chinese | English |
-| ------ | ------- | ------- |
-| arabic | chinese | english |
+| Arabic | English |
+| ------ | ------- |
+| arabic | english |
 
 ::: tip
 If you subscribe to [Al Jazeera English - Economy](https://www.aljazeera.com/economy), whose language is \`english\` and whose path is \`economy\`, you can get the route as [\`/aljazeera/english/economy\`](https://rsshub.app/aljazeera/english/economy)
-
-If you subscribe to [Al Jazeera Chinese - Political](https://chinese.aljazeera.net/news/political) with language \`chinese\` and path \`news/political\`, you can get the route as [\`/aljazeera/chinese/news/political\`](https://rsshub.app/aljazeera/chinese/news/political)
 :::`,
     radar: [
         {
@@ -62,10 +56,6 @@ If you subscribe to [Al Jazeera Chinese - Political](https://chinese.aljazeera.n
         {
             source: ['www.aljazeera.net/:category', 'www.aljazeera.net/'],
             target: '/arabic/:category',
-        },
-        {
-            source: ['chinese.aljazeera.net/:category', 'chinese.aljazeera.net/'],
-            target: '/chinese/:category',
         },
     ],
     name: 'News',
@@ -89,11 +79,12 @@ export async function handler(ctx) {
     const response = await ofetch(currentUrl, { responseType: 'text' });
     const $ = load(response, { xmlMode: Boolean(isRSS) });
 
+    // cards with a full address lead to interactive.aljazeera.com, whose pages have no article text
     let items: DataItem[] = isRSS
         ? $('channel > item')
               .toArray()
               .map((item) => ({ title: $(item).find('title').text(), link: $(item).find('link').text() }))
-        : $('.u-clickable-card__link')
+        : $('.u-clickable-card__link[href^="/"], main a[data-aj-attribution]')
               .toArray()
               .map((item) => {
                   const $item = $(item);
@@ -102,7 +93,8 @@ export async function handler(ctx) {
                       title: $item.text(),
                       link: `${rootUrl}${$item.attr('href')}`,
                   };
-              });
+              })
+              .filter((item, index, all) => index === all.findIndex(({ link }) => link === item.link));
 
     const limit = getRouteLimit(ctx, 50);
     items = await Promise.all(
@@ -113,7 +105,8 @@ export async function handler(ctx) {
                 const content = load(detailResponse);
 
                 content('.more-on').parent().remove();
-                content('.responsive-image img').removeAttr('srcset');
+                content('.wysiwyg section:has(a[data-aj-attribution])').remove();
+                content('img').removeAttr('srcset');
                 let pubDate;
 
                 const datePublished = detailResponse.match(/"datePublished": ?"(.*?)",/);
@@ -127,9 +120,9 @@ export async function handler(ctx) {
                 }
 
                 item.title = content('h1').first().text();
-                item.author = content('.author').text();
+                item.author = content('meta[name="author"]').attr('content');
                 item.pubDate = pubDate;
-                item.description = renderDescription(content('.article-featured-image').html(), content('.wysiwyg').html() || content('.article__subhead').first().toString());
+                item.description = renderDescription(content('.article-featured-image, figure:has(> .rounded-featured-media)').html(), content('.wysiwyg').html() || content('.article__subhead').toString());
 
                 return item;
             })
@@ -138,7 +131,7 @@ export async function handler(ctx) {
 
     return {
         title: $('title').first().text(),
-        link: isRSS ? $('channel > link').text() || rootUrl : currentUrl,
+        link: isRSS ? $('channel > link').text() : currentUrl,
         language: (isRSS ? $('channel > language').text() : $('html').attr('lang')) as Language,
         item: items,
     };

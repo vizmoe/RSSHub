@@ -5,8 +5,7 @@ import type { DataItem, Route } from '@/types';
 import { ViewType } from '@/types';
 import cache from '@/utils/cache';
 import got from '@/utils/got';
-import { parseDate } from '@/utils/parse-date';
-import timezone from '@/utils/timezone';
+import { parseDate } from '@/utils/time';
 
 export const route: Route = {
     path: '/group/:groupid/:type?',
@@ -75,16 +74,21 @@ async function handler(ctx) {
                 author: $1.find('a').eq(1).text(),
                 link: $1.find('.title a').attr('href'),
             };
-            return cache.tryGet(result.link!, async () => {
-                const detailResponse = await got({
-                    method: 'get',
-                    url: result.link,
+            const topicId = result.link!.match(/\/group\/topic\/(\d+)/)![1];
+            return cache.tryGet(`douban:group:topic:${topicId}`, async () => {
+                // The topic page on www.douban.com redirects to a verification page, so read the topic from the mobile API
+                const { data: topic } = await got(`https://m.douban.com/rexxar/api/v2/group/topic/${topicId}`, {
+                    headers: { Referer: 'https://m.douban.com/' },
                 });
-                const $ = load(detailResponse.data);
+                // Throw so that an empty body is never cached
+                if (!topic.content) {
+                    throw new Error(`The Douban API returned no content for group topic ${topicId}.`);
+                }
 
-                const date = $('.create-time').text();
-                result.pubDate = date ? timezone(parseDate(date), 8) : undefined;
-                result.description = $('.rich-content').html();
+                result.pubDate = parseDate(topic.create_time, 'YYYY-MM-DD HH:mm:ss', 8);
+                // Topics with a horizontal layout keep their pictures out of the content
+                const photos = topic.image_layout === 'horizontal' ? topic.photos.map((photo) => `<br><img src="${photo.image.normal.url}">`).join('') : '';
+                result.description = topic.content + photos;
                 return result;
             });
         },

@@ -4,7 +4,7 @@ import pMap from 'p-map';
 import type { DataItem, Route } from '@/types';
 import cache from '@/utils/cache';
 import got from '@/utils/got';
-import { parseDate } from '@/utils/parse-date';
+import { parseDate } from '@/utils/time';
 
 export const route: Route = {
     path: '/blog',
@@ -43,7 +43,7 @@ async function handler() {
             }
 
             const link = new URL(href, rootUrl).href;
-            const pubDate = parseDate(dateStr);
+            const pubDate = parseDate(dateStr.slice(dateStr.indexOf(', ') + 1), 'MMMM D, YYYY');
 
             return {
                 title,
@@ -60,6 +60,7 @@ async function handler() {
             ...(await cache.tryGet(`nielsberglund:details:v3:${item.link}`, async () => {
                 const detailResponse = await got(item.link);
                 const $detail = load(detailResponse.data);
+
                 return { description: $detail('.post-container').html() };
             })),
         }),

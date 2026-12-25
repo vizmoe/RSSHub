@@ -1,7 +1,8 @@
 import { createCipheriv, createDecipheriv, randomUUID } from 'node:crypto';
 
+import { config } from '@/config';
 import { evaluateScriptData } from '@/utils/evaluate-script';
-import md5 from '@/utils/md5';
+import { md5 } from '@/utils/hash';
 import ofetch from '@/utils/ofetch';
 
 interface Challenge {
@@ -19,7 +20,7 @@ const hex = (s: string) => (s.startsWith('-') ? -Number(s.slice(1)) : Number(s))
 const argRe = /^(\w+)(?:-\s?(-?0x[0-9a-f]+))?$/;
 
 const decodeStrings = async (bundle: string) => {
-    const dec = bundle.match(/function (\w+)\((\w+),\w+\)\{\2=\2-(0x[0-9a-fA-F]+);var \w+=(\w+)\(\);/);
+    const dec = /function (\w+)\((\w+),\w+\)\{\2=\2-(0x[0-9a-fA-F]+);var \w+=(\w+)\(\);/.exec(bundle);
     if (!dec) {
         throw new Error('CT2-WAAP: string decoder missing');
     }
@@ -31,7 +32,7 @@ const decodeStrings = async (bundle: string) => {
         throw new Error('CT2-WAAP: string table missing');
     }
 
-    const table = await evaluateScriptData<string[]>(`${bundle.slice(tableStart + `function ${tableFn}(){`.length, tableEnd + 1)};`, bundle.slice(tableStart, tableEnd).match(/var (\w+)=\[/)![1]);
+    const table = await evaluateScriptData<string[]>(`${bundle.slice(tableStart + `function ${tableFn}(){`.length, tableEnd + 1)};`, /var (\w+)=\[/.exec(bundle.slice(tableStart, tableEnd))![1]);
     const base = Number(baseHex);
 
     const wrappers = new Map<string, { params: string[]; callee: string; args: Array<{ p: string; off: number }> }>();
@@ -106,7 +107,7 @@ const aes = (key: string) => ({
     },
     encrypt: (text: string) => {
         const c = createCipheriv('aes-128-cbc', key, key);
-        return Buffer.concat([c.update(text, 'utf8'), c.final()]).toString('base64');
+        return Buffer.concat([c.update(text, 'utf8'), c.final()]).toBase64();
     },
 });
 
@@ -149,7 +150,9 @@ const buildCookies = (c: Challenge, encStr: string) => {
 };
 
 export const fetchPage = async (pageUrl: string): Promise<string> => {
+    const headers = { 'User-Agent': config.ua };
     const first = await ofetch.raw<string>(pageUrl, {
+        headers,
         ignoreResponseError: true,
     });
     const html = first._data ?? '';
@@ -165,7 +168,7 @@ export const fetchPage = async (pageUrl: string): Promise<string> => {
     }
 
     const bundleUrl = new URL(bundlePath, pageUrl).href;
-    const [xy, bundleText] = await Promise.all([ofetch(new URL(xyPath, pageUrl).href, { responseType: 'text' }), ofetch(bundleUrl, { responseType: 'text' })]);
+    const [xy, bundleText] = await Promise.all([ofetch(new URL(xyPath, pageUrl).href, { headers, responseType: 'text' }), ofetch(bundleUrl, { headers, responseType: 'text' })]);
 
     const candidates = xy.matchAll(/var (\w+)\s*=\s*"((?:[^"\\]|\\.)*)"/g).toArray();
     candidates.sort((a, b) => b[2].length - a[2].length);
@@ -187,7 +190,7 @@ export const fetchPage = async (pageUrl: string): Promise<string> => {
         .join('; ');
 
     const second = await ofetch.raw<string>(pageUrl, {
-        headers: { Cookie: cookie },
+        headers: { ...headers, Cookie: cookie },
         ignoreResponseError: true,
     });
     if (second.status !== 200) {

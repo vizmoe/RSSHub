@@ -2,8 +2,8 @@ import { load } from 'cheerio';
 
 import type { Route } from '@/types';
 import ofetch from '@/utils/ofetch';
-import { parseDate } from '@/utils/parse-date';
 import { getRouteLimit } from '@/utils/route-limit';
+import { parseDate } from '@/utils/time';
 
 import { buildApiUrl, rootUrl } from './util';
 
@@ -43,7 +43,7 @@ export const route: Route = {
             // 文章正文
             description: item.summary,
             // 文章发布日期
-            pubDate: parseDate(item.addtime),
+            pubDate: parseDate(item.addtime, 8),
             // 文章作者
             author: item.author || 'AI Base',
         }));
