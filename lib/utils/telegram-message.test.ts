@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { config } from '@/config';
 import { route as channelRoute } from '@/routes/telegram/channel';
+import { handleMedia } from '@/routes/telegram/channel-media';
 import handler from '@/routes/telegram/tglib/channel';
 import { getClient } from '@/routes/telegram/tglib/client';
 import { md5 } from '@/utils/hash';
@@ -72,7 +73,7 @@ describe('telegram message link', () => {
 const privateError = () => new ChannelPrivateError({ request: new Api.channels.GetChannels({ id: [] }) });
 const photoMedia = (id: number) => new Api.MessageMediaPhoto({ photo: new Api.PhotoEmpty({ id: returnBigInt(id) }) });
 
-const makeForwardedContext = (param: Context['req']['param'], url: string, headers: Record<string, string>) => {
+const makeForwardedContext = (param: (name: string) => string | undefined, url: string, headers: Record<string, string>) => {
     const setHeader = vi.fn();
     const lowerHeaders = Object.fromEntries(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v]));
     return {
@@ -651,5 +652,239 @@ describe('Telegram web preview channel replies and quotes', () => {
         expect(feed.item[1].link).toBe('https://t.me/reorx_share/7286');
         expect(feed.item[1].description).toContain('大家有去使用每月赠送的 API 额度吗？');
         expect(feed.item[1].description).not.toContain('<p></p>');
+    });
+});
+
+const makeWebPagePhoto = (id: number) =>
+    new Api.Photo({
+        id: returnBigInt(id),
+        accessHash: returnBigInt(id + 1),
+        fileReference: Buffer.from([1, 2, 3]),
+        date: 1_700_000_000,
+        sizes: [],
+        dcId: 2,
+    });
+
+const makeWebPageVideo = (id: number) =>
+    new Api.Document({
+        id: returnBigInt(id),
+        accessHash: returnBigInt(id + 1),
+        fileReference: Buffer.from([4, 5, 6]),
+        date: 1_700_000_000,
+        mimeType: 'video/mp4',
+        size: returnBigInt(1024),
+        dcId: 2,
+        attributes: [new Api.DocumentAttributeVideo({ duration: 5, w: 640, h: 360 })],
+    });
+
+const makeWebPageMedia = (webpage: Api.TypeWebPage) => new Api.MessageMediaWebPage({ webpage });
+
+const makeWebPage = (id: number, props: Omit<ConstructorParameters<typeof Api.WebPage>[0], 'id' | 'hash'>) =>
+    new Api.WebPage({
+        id: returnBigInt(id),
+        hash: id,
+        ...props,
+    });
+
+describe('Telegram API channel link previews', () => {
+    const peer = new Api.InputPeerChannel({ channelId: returnBigInt(1_188_515_781), accessHash: returnBigInt(2) });
+    const entity = new Api.Channel({ id: returnBigInt(1_188_515_781), title: 'Reorx’s Forge', username: 'reorx_share', photo: new Api.ChatPhotoEmpty(), date: 1_700_000_000 });
+    const client = {
+        getInputEntity: vi.fn(),
+        getEntity: vi.fn(),
+        getMessages: vi.fn(),
+        downloadMedia: vi.fn(),
+    };
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        vi.mocked(getClient).mockResolvedValue(client as unknown as Awaited<ReturnType<typeof getClient>>);
+        client.getInputEntity.mockResolvedValue(peer);
+        client.getEntity.mockResolvedValue(entity);
+    });
+
+    it('renders webpage previews with photos, documents, and text-only metadata after the message caption', async () => {
+        const previousAccessKey = config.accessKey;
+        config.accessKey = 'instance-secret';
+        const { ctx } = makeForwardedContext((name: string) => (name === 'username' ? 'reorx_share' : undefined), 'http://rsshub.viz.moe/telegram/channel/reorx_share', {
+            'x-forwarded-proto': 'https',
+        });
+
+        const photoPreview = makeWebPage(10, {
+            url: 'https://vibench.dev/blog/what-agents-bring-you',
+            displayUrl: 'vibench.dev/blog/what-agents-bring-you',
+            siteName: 'Vibench',
+            title: 'What Agents Bring You',
+            description: 'Line 1\nLine 2',
+            photo: makeWebPagePhoto(7410),
+        });
+        const videoPreview = makeWebPage(9, {
+            url: 'https://example.com/demo',
+            displayUrl: 'example.com/demo',
+            siteName: 'Example Video',
+            title: 'Demo clip',
+            description: 'Short clip',
+            document: makeWebPageVideo(7409),
+        });
+        const textPreview = makeWebPage(8, {
+            url: 'https://tinyhost.space/mini-lingling',
+            displayUrl: 'tinyhost.space/mini-lingling',
+            siteName: 'tinyhost.space',
+            title: 'mini-lingling',
+            description: '15 键口袋琴陪练',
+        });
+
+        client.getMessages.mockResolvedValue([
+            {
+                id: 7410,
+                text: 'https://vibench.dev/blog/what-agents-bring-you',
+                message: 'https://vibench.dev/blog/what-agents-bring-you',
+                date: 1_797_000_010,
+                media: makeWebPageMedia(photoPreview),
+            },
+            {
+                id: 7409,
+                text: 'https://example.com/demo',
+                message: 'https://example.com/demo',
+                date: 1_797_000_009,
+                media: makeWebPageMedia(videoPreview),
+            },
+            {
+                id: 7408,
+                text: 'https://tinyhost.space/mini-lingling/',
+                message: 'https://tinyhost.space/mini-lingling/',
+                date: 1_797_000_008,
+                media: makeWebPageMedia(textPreview),
+            },
+        ]);
+
+        try {
+            const feed = await handler(ctx);
+            expect(feed.item).toHaveLength(3);
+
+            const photoItem = feed.item[0].description!;
+            const photoCode = md5('/telegram/media/reorx_share/7410instance-secret');
+            expect(photoItem).toContain('<blockquote><b>Vibench</b><br/><b><a href="https://vibench.dev/blog/what-agents-bring-you">What Agents Bring You</a></b><br/><p>Line 1<br/>Line 2</p>');
+            expect(photoItem).toContain(`<img src="https://rsshub.viz.moe/telegram/media/reorx_share/7410?code=${photoCode}" alt=""/></blockquote>`);
+            expect(photoItem.indexOf('<p>https://vibench.dev/blog/what-agents-bring-you</p>')).toBeLessThan(photoItem.indexOf('<blockquote>'));
+
+            const videoItem = feed.item[1].description!;
+            const videoCode = md5('/telegram/media/reorx_share/7409instance-secret');
+            expect(videoItem).toContain('<blockquote><b>Example Video</b><br/><b><a href="https://example.com/demo">Demo clip</a></b><br/><p>Short clip</p><video');
+            expect(videoItem).toContain(`https://rsshub.viz.moe/telegram/media/reorx_share/7409?code=${videoCode}`);
+
+            const textOnlyItem = feed.item[2].description!;
+            expect(textOnlyItem).toContain('<blockquote><b>tinyhost.space</b><br/><b><a href="https://tinyhost.space/mini-lingling">mini-lingling</a></b><br/><p>15 键口袋琴陪练</p></blockquote>');
+            expect(textOnlyItem).not.toContain('<img');
+        } finally {
+            config.accessKey = previousAccessKey;
+        }
+    });
+
+    it('escapes HTML, rejects unsafe webpage URLs, links siteName when title is absent, and skips empty or pending webpages', async () => {
+        const { ctx } = makeForwardedContext((name: string) => (name === 'username' ? 'reorx_share' : undefined), 'https://feeds.example/telegram/channel/reorx_share', {});
+
+        const unsafePreview = makeWebPage(20, {
+            url: 'javascript:alert(1)',
+            displayUrl: 'javascript:alert(1)',
+            siteName: 'Site & <Co>',
+            title: 'Title "quoted" <script>',
+            description: 'Desc <b>raw</b>',
+        });
+        const siteOnlyPreview = makeWebPage(19, {
+            url: 'https://x.com/user/status/1',
+            displayUrl: 'x.com/user/status/1',
+            siteName: 'X (formerly Twitter)',
+            description: 'Post body',
+        });
+        const emptyPreview = new Api.WebPageEmpty({ id: returnBigInt(18) });
+        const pendingPreview = new Api.WebPagePending({ id: returnBigInt(17), date: 1_797_000_017 });
+        const bareUrlPreview = makeWebPage(16, {
+            url: 'https://example.com',
+            displayUrl: 'example.com',
+        });
+
+        client.getMessages.mockResolvedValue([
+            {
+                id: 7420,
+                text: 'Unsafe preview',
+                message: 'Unsafe preview',
+                date: 1_797_000_020,
+                media: makeWebPageMedia(unsafePreview),
+            },
+            {
+                id: 7419,
+                text: 'Site only',
+                message: 'Site only',
+                date: 1_797_000_019,
+                media: makeWebPageMedia(siteOnlyPreview),
+            },
+            {
+                id: 7418,
+                text: 'Empty webpage',
+                message: 'Empty webpage',
+                date: 1_797_000_018,
+                media: makeWebPageMedia(emptyPreview),
+            },
+            {
+                id: 7417,
+                text: 'Pending webpage',
+                message: 'Pending webpage',
+                date: 1_797_000_017,
+                media: makeWebPageMedia(pendingPreview),
+            },
+            {
+                id: 7416,
+                text: 'Bare URL webpage',
+                message: 'Bare URL webpage',
+                date: 1_797_000_016,
+                media: makeWebPageMedia(bareUrlPreview),
+            },
+        ]);
+
+        const feed = await handler(ctx);
+        expect(feed.item).toHaveLength(5);
+
+        expect(feed.item[0].description).toContain('<b>Site &amp; &lt;Co&gt;</b>');
+        expect(feed.item[0].description).toContain('<b>Title &quot;quoted&quot; &lt;script&gt;</b>');
+        expect(feed.item[0].description).toContain('<p>Desc &lt;b&gt;raw&lt;/b&gt;</p>');
+        expect(feed.item[0].description).not.toContain('javascript:');
+
+        expect(feed.item[1].description).toContain('<blockquote><b><a href="https://x.com/user/status/1">X (formerly Twitter)</a></b><br/><p>Post body</p></blockquote>');
+
+        expect(feed.item[2].description).not.toContain('<blockquote>');
+        expect(feed.item[3].description).not.toContain('<blockquote>');
+        expect(feed.item[4].description).not.toContain('<blockquote>');
+    });
+
+    it('serves webpage preview photos via handleMedia and returns 415 for webpages without media', async () => {
+        const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
+        const photo = makeWebPagePhoto(7430);
+        const emptyDoc = new Api.DocumentEmpty({ id: returnBigInt(0) });
+        client.downloadMedia.mockResolvedValueOnce(jpeg);
+
+        const mediaWithPhoto = makeWebPageMedia(
+            makeWebPage(30, {
+                url: 'https://vibench.dev/blog/what-agents-bring-you',
+                displayUrl: 'vibench.dev/blog/what-agents-bring-you',
+                photo,
+                document: emptyDoc,
+            })
+        );
+
+        const textResponse = vi.fn((body: string, status: number) => new Response(body, { status }));
+        const mediaCtx = { text: textResponse } as unknown as Context;
+
+        const response = await handleMedia(mediaWithPhoto, client as unknown as Parameters<typeof handleMedia>[1], mediaCtx);
+        expect(response.status).toBe(200);
+        expect(response.headers.get('Content-Type')).toBe('image/jpeg');
+        expect(Buffer.from(await response.arrayBuffer())).toEqual(jpeg);
+        expect(client.downloadMedia).toHaveBeenCalledTimes(1);
+        expect(client.downloadMedia.mock.calls[0][0]).toBeInstanceOf(Api.MessageMediaPhoto);
+        expect((client.downloadMedia.mock.calls[0][0] as Api.MessageMediaPhoto).photo).toBe(photo);
+
+        const emptyWebPage = makeWebPageMedia(new Api.WebPageEmpty({ id: returnBigInt(31) }));
+        const unsupportedResponse = await handleMedia(emptyWebPage, client as unknown as Parameters<typeof handleMedia>[1], mediaCtx);
+        expect(unsupportedResponse.status).toBe(415);
     });
 });
