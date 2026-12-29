@@ -65,22 +65,32 @@ function getMessageMediaUrl(ctx: Context, username: string, messageId: number) {
     return url.href;
 }
 
-export function getMediaLink(src: string, m: Api.TypeMessageMedia) {
-    const doc = getDocument(m);
-    const mime = doc ? doc.mimeType : '';
+function getSafeHttpUrl(raw?: string): string {
+    if (!raw) {
+        return '';
+    }
+    try {
+        const parsed = new URL(raw);
+        return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.href : '';
+    } catch {
+        return '';
+    }
+}
 
-    if (m instanceof Api.MessageMediaPhoto || mime.startsWith('image/')) {
+function getDocumentLink(src: string, m: Api.TypeMessageMedia, doc: Api.Document) {
+    const mime = doc.mimeType;
+
+    if (mime.startsWith('image/')) {
         return `<img src="${src}" alt=""/>`;
     }
-    if (doc && mime.startsWith('video/')) {
+    if (mime.startsWith('video/')) {
         const vid = doc.attributes.find((t) => t instanceof Api.DocumentAttributeVideo) ?? { w: 1080, h: 720 };
         return `<video controls preload="metadata" poster="${withSearchParams(src, { thumb: '' })}" width="${vid.w / 2}" height="${vid.h / 2}"><source src="${src}" type="${mime}"></video>`;
     }
-    if (doc && mime.startsWith('audio/')) {
+    if (mime.startsWith('audio/')) {
         return `<div>${getAudioTitle(m)}</div><div><audio src="${src}"></audio></div>`;
     }
-
-    if (doc && mime.startsWith('application/')) {
+    if (mime.startsWith('application/')) {
         let linkText = `${getFilename(m)} (${humanFileSize(doc.size.valueOf())})`;
         if (mime.endsWith('x-tgsticker')) {
             linkText = ''; // remove filename, it's only an animated sticker
@@ -90,11 +100,61 @@ export function getMediaLink(src: string, m: Api.TypeMessageMedia) {
         }
         return `<a href="${src}" target="_blank">${linkText}</a>`;
     }
+    return '';
+}
+
+function renderWebPagePreview(src: string, m: Api.MessageMediaWebPage): string {
+    if (!(m.webpage instanceof Api.WebPage)) {
+        return '';
+    }
+    const { webpage } = m;
+    const safeUrl = getSafeHttpUrl(webpage.url);
+    const siteName = webpage.siteName?.trim() || webpage.author?.trim() || '';
+    const title = webpage.title?.trim() || '';
+    const description = webpage.description?.trim() || '';
+
+    let mediaHtml = '';
+    const doc = getDocument(m);
+    if (doc) {
+        mediaHtml = getDocumentLink(src, m, doc);
+    } else if (webpage.photo instanceof Api.Photo) {
+        mediaHtml = `<img src="${src}" alt=""/>`;
+    }
+
+    if (!siteName && !title && !description && !mediaHtml) {
+        return '';
+    }
+
+    let headerHtml = '';
+    if (siteName && title) {
+        headerHtml += `<b>${escapeHtml(siteName)}</b><br/>`;
+        headerHtml += safeUrl ? `<b><a href="${escapeHtml(safeUrl)}">${escapeHtml(title)}</a></b><br/>` : `<b>${escapeHtml(title)}</b><br/>`;
+    } else if (title) {
+        headerHtml += safeUrl ? `<b><a href="${escapeHtml(safeUrl)}">${escapeHtml(title)}</a></b><br/>` : `<b>${escapeHtml(title)}</b><br/>`;
+    } else if (siteName) {
+        headerHtml += safeUrl ? `<b><a href="${escapeHtml(safeUrl)}">${escapeHtml(siteName)}</a></b><br/>` : `<b>${escapeHtml(siteName)}</b><br/>`;
+    }
+    const descriptionHtml = description ? `<p>${escapeHtml(description).replaceAll('\n', '<br/>')}</p>` : '';
+
+    return `<blockquote>${headerHtml}${descriptionHtml}${mediaHtml}</blockquote>`;
+}
+
+export function getMediaLink(src: string, m: Api.TypeMessageMedia) {
+    if (m instanceof Api.MessageMediaWebPage) {
+        return renderWebPagePreview(src, m);
+    }
+    if (m instanceof Api.MessageMediaPhoto) {
+        return `<img src="${src}" alt=""/>`;
+    }
+    const doc = getDocument(m);
+    if (doc) {
+        const docLink = getDocumentLink(src, m, doc);
+        if (docLink) {
+            return docLink;
+        }
+    }
     if ((m instanceof Api.MessageMediaGeo || m instanceof Api.MessageMediaGeoLive) && m.geo instanceof Api.GeoPoint) {
         return getGeoLink(m.geo);
-    }
-    if (m instanceof Api.MessageMediaWebPage) {
-        return ''; // a link without a document attach, usually is in the message text, so we can skip here
     }
     if (m instanceof Api.MessageMediaContact) {
         return `Contact: <a href="tel:${m.phoneNumber}" target="_blank">${m.firstName} ${m.lastName} ${m.phoneNumber}</a>`;
@@ -158,7 +218,7 @@ type ReplyQuote = {
 };
 
 function escapeHtml(text: string) {
-    return HTMLParser.unparse(text, []);
+    return text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 }
 
 function formatMessageHtml(text: string, entities?: Api.TypeMessageEntity[]) {
@@ -297,6 +357,7 @@ export default async function handler(ctx: Context) {
 
     let attachments: string[] = [];
     let captions: string[] = [];
+    let linkPreviews: string[] = [];
     let titleText = '';
     let groupReplyTo: Api.TypeMessageReplyHeader | undefined;
     const messages = (await client.getMessages(peer, { limit: 50 })) as TelegramMessageLike[];
@@ -463,6 +524,12 @@ export default async function handler(ctx: Context) {
         if (media) {
             if (media instanceof Api.MessageMediaPoll) {
                 parts.push(await getPollResults(client, message, media));
+            } else if (media instanceof Api.MessageMediaWebPage) {
+                const src = getMessageMediaUrl(ctx, username!, message.id);
+                const preview = renderWebPagePreview(src, media);
+                if (preview) {
+                    linkPreviews.unshift(preview);
+                }
             } else {
                 const src = getMessageMediaUrl(ctx, username!, message.id);
                 parts.push(getMediaLink(src, media));
@@ -503,6 +570,9 @@ export default async function handler(ctx: Context) {
         // some senders repeat the same caption on every message of an album
         description += [...new Set(captions)].join('');
         captions = [];
+
+        description += [...new Set(linkPreviews)].join('');
+        linkPreviews = [];
 
         const pubDate = message.date === undefined ? undefined : parseDate(message.date * 1000);
         const title = titleText.split('\n', 1)[0] || (pubDate ? toRFC822(pubDate) : '');

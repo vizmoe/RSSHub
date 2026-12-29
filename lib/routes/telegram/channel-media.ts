@@ -250,6 +250,11 @@ export async function handleMedia(media: Api.TypeMessageMedia, client: TelegramC
         return streamResponse(ctx, streamDocument(client, doc, '', offset, limit));
     }
 
+    if (media instanceof Api.MessageMediaWebPage && media.webpage instanceof Api.WebPage && media.webpage.photo instanceof Api.Photo) {
+        const buf = await client.downloadMedia(new Api.MessageMediaPhoto({ photo: media.webpage.photo }));
+        return new Response(buf as BodyInit, { headers: { 'Content-Type': 'image/jpeg' } });
+    }
+
     return ctx.text(media.className, 415);
 }
 async function handler(ctx: Context) {
