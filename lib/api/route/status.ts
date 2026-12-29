@@ -4,6 +4,7 @@ import { createRoute, z } from '@hono/zod-openapi';
 import { config } from '@/config';
 import cacheModule from '@/utils/cache/index';
 import { routeCacheKey } from '@/utils/cache/route-key';
+import { getPublicOrigin } from '@/utils/public-origin';
 
 const QuerySchema = z.object({
     requestPath: z.string().openapi({
@@ -70,7 +71,7 @@ const handler: RouteHandler<typeof route> = async (ctx) => {
             path: requestPath,
             format: config.format,
             filtered: false,
-            origin: new URL(ctx.req.url).origin,
+            origin: getPublicOrigin(ctx).origin,
             prefix: ctx.req.header('x-forwarded-prefix') ?? '',
             query: '',
         });

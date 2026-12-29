@@ -72,6 +72,22 @@ describe('telegram message link', () => {
 const privateError = () => new ChannelPrivateError({ request: new Api.channels.GetChannels({ id: [] }) });
 const photoMedia = (id: number) => new Api.MessageMediaPhoto({ photo: new Api.PhotoEmpty({ id: returnBigInt(id) }) });
 
+const makeForwardedContext = (param: Context['req']['param'], url: string, headers: Record<string, string>) => {
+    const setHeader = vi.fn();
+    const lowerHeaders = Object.fromEntries(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v]));
+    return {
+        setHeader,
+        ctx: {
+            req: {
+                param,
+                url,
+                header: (name: string) => lowerHeaders[name.toLowerCase()],
+            },
+            header: setHeader,
+        } as unknown as Context,
+    };
+};
+
 describe('Telegram API channel forwards', () => {
     const peer = new Api.InputPeerChannel({ channelId: returnBigInt(1), accessHash: returnBigInt(2) });
     const source = new Api.PeerChannel({ channelId: returnBigInt(3) });
@@ -173,6 +189,46 @@ describe('Telegram API channel forwards', () => {
             expect(protectedFeed.item[0].description).toContain(`<img src="https://feeds.example/rss/telegram/media/public_channel/100?code=${expectedCode}"`);
             expect(protectedFeed.item[0].description).not.toContain('key=secret');
             expect(protectedFeed.item[0].description).not.toContain('code=signed');
+        } finally {
+            config.accessKey = previousAccessKey;
+        }
+    });
+
+    it('honors X-Forwarded-Proto and X-Forwarded-Host for media URLs and falls back on malformed proxy headers', async () => {
+        client.getMessages.mockResolvedValue([message(100, 'Forwarded photo', false, true)]);
+        const previousAccessKey = config.accessKey;
+        try {
+            config.accessKey = 'instance-secret';
+            const expectedCode = md5('/telegram/media/public_channel/100instance-secret');
+
+            const cloudflared = makeForwardedContext(ctx.req.param, 'http://rsshub.viz.moe/telegram/channel/public_channel?key=secret', {
+                'x-forwarded-proto': 'https',
+            });
+            const cloudflaredFeed = await handler(cloudflared.ctx);
+            expect(cloudflaredFeed.item[0].description).toContain(`<img src="https://rsshub.viz.moe/telegram/media/public_channel/100?code=${expectedCode}"`);
+            expect(cloudflared.setHeader).toHaveBeenCalledWith('Vary', 'X-Forwarded-Host, X-Forwarded-Proto', { append: true });
+
+            const multiHop = makeForwardedContext(ctx.req.param, 'http://internal:1200/telegram/channel/public_channel', {
+                'x-forwarded-proto': 'http, HTTPS',
+                'x-forwarded-host': 'attacker.example, feeds.example',
+                'x-forwarded-prefix': '/rss/',
+            });
+            const multiHopFeed = await handler(multiHop.ctx);
+            expect(multiHopFeed.item[0].description).toContain(`<img src="https://feeds.example/rss/telegram/media/public_channel/100?code=${expectedCode}"`);
+
+            const malformed = makeForwardedContext(ctx.req.param, 'http://rsshub.viz.moe/telegram/channel/public_channel', {
+                'x-forwarded-proto': 'https',
+                'x-forwarded-host': 'user:pass@evil.example',
+            });
+            const malformedFeed = await handler(malformed.ctx);
+            expect(malformedFeed.item[0].description).toContain(`<img src="https://rsshub.viz.moe/telegram/media/public_channel/100?code=${expectedCode}"`);
+
+            const pathInjected = makeForwardedContext(ctx.req.param, 'http://rsshub.viz.moe/telegram/channel/public_channel', {
+                'x-forwarded-proto': 'https',
+                'x-forwarded-host': 'evil.example/injected',
+            });
+            const pathInjectedFeed = await handler(pathInjected.ctx);
+            expect(pathInjectedFeed.item[0].description).toContain(`<img src="https://rsshub.viz.moe/telegram/media/public_channel/100?code=${expectedCode}"`);
         } finally {
             config.accessKey = previousAccessKey;
         }

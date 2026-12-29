@@ -5,6 +5,7 @@ import type { MiddlewareHandler } from 'hono';
 import { config } from '@/config';
 import type { Data } from '@/types';
 import logger from '@/utils/logger';
+import { getPublicOrigin } from '@/utils/public-origin';
 import { proxySspaiImages } from '@/utils/sspai-images';
 
 const templateRegex = /\$\{([^{}]+)\}/g;
@@ -143,24 +144,9 @@ const middleware: MiddlewareHandler = async (ctx, next) => {
 
     const data: Data = ctx.get('data');
     if (!imageHotlinkTemplate && !config.hotlink.template && ctx.req.path.startsWith('/sspai/') && data?.item) {
-        let instanceUrl = new URL(ctx.req.url);
         // The public origin affects feed contents, including when no forwarding headers were sent.
         ctx.header('Vary', 'X-Forwarded-Host, X-Forwarded-Proto', { append: true });
-        const forwardedProtocol = ctx.req.header('x-forwarded-proto')?.split(',').at(-1)?.trim();
-        if (forwardedProtocol === 'http' || forwardedProtocol === 'https') {
-            instanceUrl.protocol = `${forwardedProtocol}:`;
-        }
-        const forwardedHost = ctx.req.header('x-forwarded-host')?.split(',').at(-1)?.trim();
-        if (forwardedHost) {
-            try {
-                const forwardedUrl = new URL(`${instanceUrl.protocol}//${forwardedHost}`);
-                if (!forwardedUrl.username && !forwardedUrl.password) {
-                    instanceUrl = forwardedUrl;
-                }
-            } catch {
-                // Fall back to the request origin for malformed proxy headers.
-            }
-        }
+        const instanceUrl = getPublicOrigin(ctx);
         for (const item of data.item) {
             if (item.description) {
                 item.description = proxySspaiImages(item.description, instanceUrl);

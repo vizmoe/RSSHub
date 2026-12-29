@@ -9,6 +9,7 @@ import { config } from '@/config';
 import type { DataItem } from '@/types';
 import cache from '@/utils/cache';
 import { md5 } from '@/utils/hash';
+import { getPublicOrigin } from '@/utils/public-origin';
 import { getTelegramMessageLink } from '@/utils/telegram-message';
 import { parseDate, toRFC822 } from '@/utils/time';
 
@@ -48,11 +49,11 @@ function withSearchParams(src: string, params: Record<string, string>) {
     return url.href;
 }
 
-function getMessageMediaUrl(requestUrl: string, username: string, messageId: number, forwardedPrefix?: string) {
-    const request = new URL(requestUrl);
+function getMessageMediaUrl(ctx: Context, username: string, messageId: number) {
+    const request = new URL(ctx.req.url);
     const channelPathIndex = request.pathname.lastIndexOf('/telegram/channel/');
-    const prefix = forwardedPrefix ?? (channelPathIndex === -1 ? '' : request.pathname.slice(0, channelPathIndex));
-    const url = new URL(request.origin);
+    const prefix = ctx.req.header?.('x-forwarded-prefix') ?? (channelPathIndex === -1 ? '' : request.pathname.slice(0, channelPathIndex));
+    const url = getPublicOrigin(ctx);
     url.pathname = `/telegram/media/${username}/${messageId}`;
     if (config.accessKey) {
         // The feed is cached and shared by every client allowed to read it, so it must not carry the requester's own
@@ -278,6 +279,7 @@ function renderReplyQuote(author: string, link: string, bodyHtml: string): Reply
 }
 
 export default async function handler(ctx: Context) {
+    ctx.header?.('Vary', 'X-Forwarded-Host, X-Forwarded-Proto', { append: true });
     const client = await getClient();
     const username = ctx.req.param('username');
 
@@ -462,7 +464,7 @@ export default async function handler(ctx: Context) {
             if (media instanceof Api.MessageMediaPoll) {
                 parts.push(await getPollResults(client, message, media));
             } else {
-                const src = getMessageMediaUrl(ctx.req.url, username!, message.id, ctx.req.header('x-forwarded-prefix'));
+                const src = getMessageMediaUrl(ctx, username!, message.id);
                 parts.push(getMediaLink(src, media));
             }
         }

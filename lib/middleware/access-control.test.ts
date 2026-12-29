@@ -97,6 +97,13 @@ describe('access-control', () => {
             expect(feed).toContain(`${mediaPath}?code=${md5(mediaPath + key)}`);
         }
         expect((await app.request(`${mediaPath}?code=${md5(mediaPath + key)}`)).status).not.toBe(403);
+
+        const proxiedResponse = await app.request(`http://rsshub.viz.moe${channelPath}?key=${key}&format=json`, {
+            headers: { 'x-forwarded-proto': 'https' },
+        });
+        expect(proxiedResponse.status).toBe(200);
+        expect(proxiedResponse.headers.get('vary')?.toLowerCase()).toContain('x-forwarded-proto');
+        expect(await proxiedResponse.text()).toContain(`https://rsshub.viz.moe${mediaPath}?code=${md5(mediaPath + key)}`);
     });
 });
 
