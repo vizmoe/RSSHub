@@ -297,6 +297,48 @@ describe('cache request variants', () => {
         }
     });
 
+    it('keeps requests that differ in X-Forwarded-Proto or X-Forwarded-Host separate', async () => {
+        vi.stubEnv('CACHE_TYPE', 'memory');
+        vi.stubEnv('CACHE_EXPIRE', '300');
+        vi.resetModules();
+        const { default: middleware } = await import('./cache');
+        const { default: cacheModule } = await import('@/utils/cache/index');
+        cacheModule.clients.memoryCache?.clear();
+        let fetches = 0;
+        const request = async (headers: Record<string, string> = {}) => {
+            const ctx = new Context(new Request('http://rsshub.example/forwarded', { headers }), { env: {}, path: '/forwarded' });
+            await middleware(ctx, () => {
+                if (!ctx.get('data')) {
+                    fetches++;
+                    ctx.set('data', {
+                        title: `${ctx.req.header('x-forwarded-proto') ?? 'direct'}:${ctx.req.header('x-forwarded-host') ?? 'same'}`,
+                        item: [],
+                    });
+                }
+                return Promise.resolve();
+            });
+            return ctx;
+        };
+
+        try {
+            const plainHttp = await request();
+            const forwardedHttps = await request({ 'x-forwarded-proto': 'https' });
+            const forwardedHttpsHit = await request({ 'x-forwarded-proto': 'https' });
+            const forwardedHost = await request({ 'x-forwarded-proto': 'https', 'x-forwarded-host': 'feeds.example' });
+
+            expect(plainHttp.get('data').title).toBe('direct:same');
+            expect(forwardedHttps.res.headers.get('RSSHub-Cache-Status')).toBeNull();
+            expect(forwardedHttps.get('data').title).toBe('https:same');
+            expect(forwardedHttpsHit.res.headers.get('RSSHub-Cache-Status')).toBe('HIT');
+            expect(forwardedHttpsHit.get('data').title).toBe('https:same');
+            expect(forwardedHost.res.headers.get('RSSHub-Cache-Status')).toBeNull();
+            expect(forwardedHost.get('data').title).toBe('https:feeds.example');
+            expect(fetches).toBe(3);
+        } finally {
+            vi.unstubAllEnvs();
+        }
+    });
+
     it('does not serve cached summaries for fulltext requests, or full text for summary requests', async () => {
         vi.stubEnv('CACHE_TYPE', 'memory');
         vi.stubEnv('CACHE_EXPIRE', '300');

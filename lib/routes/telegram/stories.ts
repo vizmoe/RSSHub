@@ -5,6 +5,7 @@ import { Api } from 'teleproto';
 import NotFoundError from '@/errors/types/not-found';
 import { configureMiddlewares, handleMedia } from '@/routes/telegram/channel-media';
 import type { Data, DataItem, Route } from '@/types';
+import { getPublicOrigin } from '@/utils/public-origin';
 import { parseDate, toRFC822 } from '@/utils/time';
 
 import { getGeoLink, getMediaLink } from './tglib/channel';
@@ -103,6 +104,8 @@ async function handler(ctx: Context): Promise<Data | Response> {
     }
 
     const storiesRes = await c.invoke(new Api.stories.GetPeerStories({ peer }));
+    ctx.header?.('Vary', 'X-Forwarded-Host, X-Forwarded-Proto', { append: true });
+    const origin = getPublicOrigin(ctx).origin;
 
     const item: DataItem[] = [];
     for (const story of storiesRes.stories.stories) {
@@ -110,7 +113,7 @@ async function handler(ctx: Context): Promise<Data | Response> {
             // story is deleted (archived) or skipped
             continue;
         }
-        const src = `${new URL(ctx.req.url).origin}/telegram/stories/${username}/${story.id}`;
+        const src = `${origin}/telegram/stories/${username}/${story.id}`;
         const pubDate = parseDate(story.date * 1000);
         const media = await unwrapMedia(story.media);
         if (!media) {

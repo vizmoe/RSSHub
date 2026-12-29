@@ -2,6 +2,7 @@ import type { Context } from 'hono';
 
 import { config } from '@/config';
 import { sha256 } from '@/utils/hash';
+import { getPublicOrigin } from '@/utils/public-origin';
 import { hasItemFilters, itemFilters } from '@/utils/route-limit';
 
 // Query parameters that have their own part in the key, or that the parameter middleware applies to the
@@ -57,7 +58,7 @@ export const getRouteCacheKey = (ctx: Context) => {
         filtered: hasItemFilters(ctx),
         fulltext: ctx.req.query('fulltext') === 'true',
         // routes may build links from the request origin and the forwarded prefix
-        origin: requestUrl.origin,
+        origin: getPublicOrigin(ctx).origin,
         prefix: ctx.req.header('x-forwarded-prefix') ?? '',
         query: routeQuery.toString(),
     });

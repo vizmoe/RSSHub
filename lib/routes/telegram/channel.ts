@@ -157,7 +157,7 @@ Due to Telegram restrictions, some channels involving pornography, copyright, an
 MTProto connections can use a SOCKS4/5 \`PROXY_URI\` (for example, \`socks5://127.0.0.1:1080\`) or the dedicated \`TELEGRAM_PROXY_HOST\`, \`TELEGRAM_PROXY_PORT\`, and \`TELEGRAM_PROXY_SECRET\` MTProxy settings, which take precedence. HTTP proxies only apply to the public web feed; use a SOCKS or MTProxy endpoint for authenticated MTProto feeds.
 When MTProto hits a flood wait or gives no response within \`REQUEST_TIMEOUT\`, the route falls back to the public web feed. Other MTProto errors fail the feed. Cloudflare Workers deployments always use the public web feed.
 
-When a reverse proxy removes a public URL prefix (for example, \`/rss\`), set its \`X-Forwarded-Prefix\` request header to that prefix so Telegram media links include it. When \`ACCESS_KEY\` is set, each media link carries the access \`code\` of its own path, never the requester's \`key\` or \`code\`.
+When a reverse proxy terminates TLS, rewrites the public host, or removes a public URL prefix (for example, \`/rss\`), set \`X-Forwarded-Proto\`, \`X-Forwarded-Host\`, and \`X-Forwarded-Prefix\` so Telegram media links match the public origin and prefix. When \`ACCESS_KEY\` is set, each media link carries the access \`code\` of its own path, never the requester's \`key\` or \`code\`.
 
 In API mode, forwarded messages readable in the subscribed channel do not require access to their original channels.
 :::`,
